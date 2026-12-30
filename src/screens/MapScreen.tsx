@@ -72,7 +72,7 @@ export default function MapScreen() {
   const dist = me && peer?.sharing ? haversineKm(me, peer) : null
 
   return (
-    <div className="screen full">
+    <main className="screen full">
       <TopBar title="Location" sub={dist !== null ? `${fmtDistance(dist)} apart` : 'Share where you are, only with each other'} />
       <div ref={el} className="map" />
       <div className="card" style={{marginTop: 14}}>
@@ -81,11 +81,15 @@ export default function MapScreen() {
             <h3>Share my live location</h3>
             <div className="tiny muted">Updates while OnePair is open. Only {peerName} can see it.</div>
           </div>
-          <Switch checked={active} onChange={on => (on ? startLiveShare(space).catch(e => toast({title: 'Location error', body: String(e)})) : stopLiveShare(space))} />
+          <Switch
+            checked={active}
+            label="Share my live location"
+            onChange={on => (on ? startLiveShare(space).catch(e => toast({title: 'Location error', body: String(e)})) : stopLiveShare(space))}
+          />
         </div>
-        <div className="list-row" style={{marginTop: 6}}>
-          <span className="ico">
-            <Navigation size={18} />
+        <div className="list-row" style={{marginTop: 8}}>
+          <span className="ico" aria-hidden="true">
+            <Navigation size={17} />
           </span>
           <div className="grow">
             <div style={{fontWeight: 600}}>{peerName}</div>
@@ -99,20 +103,21 @@ export default function MapScreen() {
         </div>
       </div>
       <button
+        type="button"
         className="btn block ghost"
         style={{marginTop: 14}}
         onClick={async () => {
           try {
             const p = await getPosition()
             space.addMessage({kind: 'location', lat: p.lat, lng: p.lng, text: 'My location'})
-            toast({title: 'Location sent', icon: '📍'})
+            toast({title: 'Location sent'})
           } catch (e) {
             toast({title: 'Location unavailable', body: (e as Error).message})
           }
         }}
       >
-        <Send size={18} /> Send current location once
+        <Send size={17} aria-hidden="true" /> Send current location once
       </button>
-    </div>
+    </main>
   )
 }

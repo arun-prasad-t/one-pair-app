@@ -1,5 +1,5 @@
-import {useEffect, useRef, useState, type ReactNode} from 'react'
-import {ChevronLeft, X} from 'lucide-react'
+import {useEffect, useId, useRef, useState, type ReactNode} from 'react'
+import {ChevronLeft, Gamepad2, Heart, House, MessageCircle, X} from 'lucide-react'
 import {back, nav, START_TABS, takeFocus} from '../lib/nav'
 import {settings} from '../lib/settings'
 import {getMediaUrl, onMediaStored} from '../lib/idb'
@@ -8,18 +8,28 @@ import type {Profile} from '../lib/identity'
 import type {ConnState} from '../lib/space'
 import {cx} from '../lib/util'
 
+/** OnePair interlocking twin-rings mark rendered cleanly in brand tokens. */
+export const BrandMark = ({size = 56}: {size?: number}) => (
+  <span className="brand-mark" style={{width: size, height: size}} aria-hidden="true">
+    <svg width={Math.round(size * 0.64)} height={Math.round(size * 0.64)} viewBox="0 0 64 64" fill="none">
+      <circle cx="25" cy="30" r="14" stroke="#fdfbf7" strokeWidth="5.2" />
+      <circle cx="39" cy="34" r="14" stroke="#fdfbf7" strokeOpacity="0.82" strokeWidth="5.2" />
+    </svg>
+  </span>
+)
+
 export const Avatar = ({p, size = 40, conn}: {p: Profile; size?: number; conn?: ConnState}) => (
   <div className="avatar" style={{width: size, height: size, fontSize: size * 0.5}}>
-    {p.avatar ? <img src={p.avatar} alt="" /> : <span>{p.emoji}</span>}
-    {conn && <i className={cx('dot', conn === 'online' && 'on', conn === 'searching' && 'searching')} />}
+    {p.avatar ? <img src={p.avatar} alt={p.name || 'Avatar'} /> : <span aria-hidden="true">{p.emoji}</span>}
+    {conn && <i className={cx('dot', conn === 'online' && 'on', conn === 'searching' && 'searching')} aria-hidden="true" />}
   </div>
 )
 
 export const TopBar = ({title, sub, right, noBack}: {title: ReactNode; sub?: ReactNode; right?: ReactNode; noBack?: boolean}) => (
-  <div className="topbar">
+  <header className="topbar">
     {!noBack && (
-      <button className="icon-btn" onClick={back} aria-label="Back">
-        <ChevronLeft size={22} />
+      <button type="button" className="icon-btn" onClick={back} aria-label="Back">
+        <ChevronLeft size={21} aria-hidden="true" />
       </button>
     )}
     <div className="title">
@@ -27,41 +37,96 @@ export const TopBar = ({title, sub, right, noBack}: {title: ReactNode; sub?: Rea
       {sub && <div className="muted small ellipsis">{sub}</div>}
     </div>
     {right}
-  </div>
+  </header>
 )
 
+/**
+ * Bottom sheet built on native <dialog> (Modern Web Guidance):
+ * provides top-layer rendering, inert background, focus return, Esc/back dismiss,
+ * plus pointer-outside light-dismiss fallback for WebViews without `closedby`.
+ */
 export const Sheet = ({open, onClose, children, title}: {open: boolean; onClose: () => void; children: ReactNode; title?: ReactNode}) => {
-  if (!open) return null
+  const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (open && !el.open) el.showModal()
+    else if (!open && el.open) el.close()
+  }, [open])
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const handleClose = () => {
+      el.returnValue = ''
+      onCloseRef.current()
+    }
+    el.addEventListener('close', handleClose)
+
+    let pressedOutside = false
+    const outside = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect()
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+    }
+    const onDown = (e: PointerEvent) => {
+      if ('closedBy' in HTMLDialogElement.prototype) return
+      pressedOutside = outside(e)
+    }
+    const onUp = (e: PointerEvent) => {
+      if ('closedBy' in HTMLDialogElement.prototype) return
+      if (pressedOutside && outside(e) && el.open) el.close()
+      pressedOutside = false
+    }
+    el.addEventListener('pointerdown', onDown)
+    el.addEventListener('pointerup', onUp)
+    return () => {
+      el.removeEventListener('close', handleClose)
+      el.removeEventListener('pointerdown', onDown)
+      el.removeEventListener('pointerup', onUp)
+    }
+  }, [])
+
   return (
-    <>
-      <div className="backdrop" onClick={onClose} />
-      <div className="sheet" role="dialog">
-        <div className="grab" />
-        {title && (
-          <div className="row between" style={{marginBottom: 14}}>
-            <h2>{title}</h2>
-            <button className="icon-btn" onClick={onClose} aria-label="Close">
-              <X size={18} />
-            </button>
-          </div>
-        )}
-        {children}
-      </div>
-    </>
+    <dialog
+      ref={ref}
+      className="sheet-dialog"
+      {...({closedby: 'any'} as Record<string, string>)}
+      aria-labelledby={title ? titleId : undefined}
+      aria-label={title ? undefined : 'Sheet'}
+    >
+      {open && (
+        <div className="sheet">
+          <div className="grab" aria-hidden="true" />
+          {title && (
+            <div className="row between" style={{marginBottom: 14}}>
+              <h2 id={titleId}>{title}</h2>
+              <button type="button" className="icon-btn" onClick={() => ref.current?.close()} aria-label="Close">
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+          {children}
+        </div>
+      )}
+    </dialog>
   )
 }
 
-export const Switch = ({checked, onChange}: {checked: boolean; onChange: (v: boolean) => void}) => (
+export const Switch = ({checked, onChange, label}: {checked: boolean; onChange: (v: boolean) => void; label?: string}) => (
   <label className="switch">
-    <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} />
+    <input type="checkbox" checked={checked} aria-label={label} onChange={e => onChange(e.target.checked)} />
     <span />
   </label>
 )
 
 export const Seg = <T extends string>({value, options, onChange}: {value: T; options: [T, ReactNode][]; onChange: (v: T) => void}) => (
-  <div className="seg">
+  <div className="seg" role="group">
     {options.map(([v, label]) => (
-      <button key={v} className={cx(v === value && 'on')} onClick={() => onChange(v)}>
+      <button key={v} type="button" className={cx(v === value && 'on')} aria-pressed={v === value} onClick={() => onChange(v)}>
         {label}
       </button>
     ))}
@@ -90,11 +155,11 @@ export const MediaImg = ({id, className, style, onClick}: {id: string; className
   return <img src={url} className={className} style={style} onClick={onClick} alt="" loading="lazy" decoding="async" />
 }
 
-export const Empty = ({emoji, title, children}: {emoji: string; title: string; children?: ReactNode}) => (
+export const Empty = ({emoji, icon, title, children}: {emoji?: string; icon?: ReactNode; title: string; children?: ReactNode}) => (
   <div className="empty">
-    <div className="e">{emoji}</div>
+    {icon ? <div className="empty-ico" aria-hidden="true">{icon}</div> : emoji && <div className="e" aria-hidden="true">{emoji}</div>}
     <h3>{title}</h3>
-    {children && <div className="small" style={{marginTop: 6}}>{children}</div>}
+    {children && <div className="small" style={{maxWidth: 300}}>{children}</div>}
   </div>
 )
 
@@ -103,7 +168,7 @@ const EMOJIS = ['🙂', '😎', '🦊', '🐼', '🐱', '🐶', '🐻', '🐰', 
 export const EmojiPicker = ({value, onChange, list = EMOJIS}: {value: string; onChange: (e: string) => void; list?: string[]}) => (
   <div className="emoji-picker">
     {list.map(e => (
-      <button key={e} className={cx(e === value && 'on')} onClick={() => onChange(e)}>
+      <button key={e} type="button" className={cx(e === value && 'on')} aria-pressed={e === value} onClick={() => onChange(e)}>
         {e}
       </button>
     ))}
@@ -113,7 +178,7 @@ export const EmojiPicker = ({value, onChange, list = EMOJIS}: {value: string; on
 export const Toasts = () => {
   const list = toasts.use(s => s.list)
   return (
-    <div className="toasts">
+    <div className="toasts" role="status" aria-live="polite">
       {list.map(t => (
         <div
           key={t.id}
@@ -123,9 +188,9 @@ export const Toasts = () => {
             dismissToast(t.id)
           }}
         >
-          {t.icon && <span style={{fontSize: 24}}>{t.icon}</span>}
+          {t.icon && <span style={{fontSize: 22}} aria-hidden="true">{t.icon}</span>}
           <div className="grow">
-            <div style={{fontWeight: 650}}>{t.title}</div>
+            <div style={{fontWeight: 600}}>{t.title}</div>
             {t.body && <div className="small muted ellipsis">{t.body}</div>}
           </div>
         </div>
@@ -136,11 +201,18 @@ export const Toasts = () => {
 
 export const Viewer = ({id, mime, onClose}: {id: string; mime?: string; onClose: () => void}) => {
   const url = useMediaUrl(id)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
   return (
-    <div className="viewer" onClick={onClose}>
+    <div className="viewer" onClick={onClose} role="dialog" aria-label="Media preview">
       {url && (mime?.startsWith('video') ? <video src={url} controls autoPlay playsInline onClick={e => e.stopPropagation()} /> : <img src={url} alt="" />)}
-      <button className="icon-btn x" onClick={onClose} aria-label="Close">
-        <X />
+      <button type="button" className="icon-btn x" onClick={onClose} aria-label="Close">
+        <X aria-hidden="true" />
       </button>
     </div>
   )
@@ -174,19 +246,34 @@ export const useFocusTarget = (handle: (focus: string) => boolean, deps: unknown
   }, [focus, ...deps])
 }
 
-const START_LABELS: Record<string, [string, string]> = {home: ['🏠', 'Home'], chat: ['💬', 'Chat'], moments: ['💗', 'Moments'], play: ['🎮', 'Play']}
+const START_META: Record<string, {icon: typeof House; label: string}> = {
+  home: {icon: House, label: 'Home'},
+  chat: {icon: MessageCircle, label: 'Chat'},
+  moments: {icon: Heart, label: 'Moments'},
+  play: {icon: Gamepad2, label: 'Play'}
+}
 
 /** Choose which page OnePair opens on (applies from the next launch; also used as the Back-button home). */
 export const StartPagePicker = () => {
   const start = settings.use(s => s.startTab)
   return (
-    <div className="grid4">
-      {START_TABS.map(t => (
-        <button key={t} className={cx('chip', start === t && 'on')} style={{flexDirection: 'column', padding: '10px 4px', justifyContent: 'center'}} onClick={() => settings.set({startTab: t as typeof start})}>
-          <span style={{fontSize: 20}}>{START_LABELS[t][0]}</span>
-          {START_LABELS[t][1]}
-        </button>
-      ))}
+    <div className="start-picker">
+      {START_TABS.map(t => {
+        const Meta = START_META[t]
+        const Icon = Meta.icon
+        return (
+          <button
+            key={t}
+            type="button"
+            className={cx(start === t && 'on')}
+            aria-pressed={start === t}
+            onClick={() => settings.set({startTab: t as typeof start})}
+          >
+            <Icon size={20} strokeWidth={start === t ? 2.2 : 1.85} aria-hidden="true" />
+            {Meta.label}
+          </button>
+        )
+      })}
     </div>
   )
 }

@@ -9,11 +9,15 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.UriPermission;
+import android.database.Cursor;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.util.Base64;
 
@@ -23,6 +27,7 @@ import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.Person;
 import androidx.core.content.ContextCompat;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -30,8 +35,19 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * Native glue for things the web layer can't do well on Android:
@@ -39,6 +55,7 @@ import java.io.OutputStream;
  *  • a ringing, full-screen incoming-call notification with Answer / Decline
  *  • the keep-alive foreground service and battery-optimisation exemption
  *  • saving files (backups, chat attachments) through the system "Save as" picker
+ *  • persisted SAF folder picker & batched reader for bulk-importing WhatsApp stickers
  */
 @CapacitorPlugin(name = "OnePairNative")
 public class OnePairNativePlugin extends Plugin {
@@ -48,6 +65,9 @@ public class OnePairNativePlugin extends Plugin {
     static final String ACTION_DECLINE = "app.onepair.p2p.CALL_DECLINE";
     static final String EXTRA_CALL_ACTION = "onepair_call_action";
     static final String EXTRA_ROUTE = "onepair_route";
+    private static final String PREFS_NAME = "onepair_native_prefs";
+    private static final String KEY_STICKER_FOLDERS = "sticker_folders";
+    private static final long MAX_STICKER_BYTES = 2_500_000L;
 
     private static OnePairNativePlugin instance;
     private static String pendingAction;
@@ -166,7 +186,7 @@ public class OnePairNativePlugin extends Plugin {
         int id = call.getInt("id", (int) (System.currentTimeMillis() % 100000));
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CH_MESSAGES)
             .setSmallIcon(R.drawable.ic_stat_heart)
-            .setColor(0xFFE8577E)
+            .setColor(0xFF6B3FA0)
             .setContentTitle(call.getString("title", "OnePair"))
             .setContentText(body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
@@ -197,7 +217,7 @@ public class OnePairNativePlugin extends Plugin {
         Person caller = new Person.Builder().setName(name).setImportant(true).build();
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CH_CALLS)
             .setSmallIcon(R.drawable.ic_stat_heart)
-            .setColor(0xFFE8577E)
+            .setColor(0xFF6B3FA0)
             .setContentTitle(name)
             .setContentText(video ? "Incoming video call" : "Incoming voice call")
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -324,5 +344,313 @@ public class OnePairNativePlugin extends Plugin {
             ctx.startActivity(i);
         }
         call.resolve();
+    }
+
+    // ---------- WhatsApp & custom sticker folder SAF bridge ----------
+
+    private SharedPreferences prefs() {
+        return getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    private JSONArray loadSavedFolders() {
+        try {
+            return new JSONArray(prefs().getString(KEY_STICKER_FOLDERS, "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    private void saveFolders(JSONArray arr) {
+        prefs().edit().putString(KEY_STICKER_FOLDERS, arr.toString()).apply();
+    }
+
+    private boolean isTreePersisted(String treeUri) {
+        for (UriPermission p : getContext().getContentResolver().getPersistedUriPermissions()) {
+            if (p.isReadPermission() && p.getUri().toString().equals(treeUri)) return true;
+        }
+        return false;
+    }
+
+    @PluginMethod
+    public void getStickerFolders(PluginCall call) {
+        JSONArray saved = loadSavedFolders();
+        JSArray out = new JSArray();
+        JSONArray pruned = new JSONArray();
+        for (int i = 0; i < saved.length(); i++) {
+            JSONObject obj = saved.optJSONObject(i);
+            if (obj == null) continue;
+            String uri = obj.optString("treeUri", "");
+            if (uri.isEmpty() || !isTreePersisted(uri)) continue;
+            pruned.put(obj);
+            JSObject j = new JSObject();
+            j.put("treeUri", uri);
+            j.put("label", obj.optString("label", "WhatsApp Stickers"));
+            j.put("source", obj.optString("source", "whatsapp"));
+            out.put(j);
+        }
+        if (pruned.length() != saved.length()) saveFolders(pruned);
+        JSObject r = new JSObject();
+        r.put("folders", out);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void pickStickerFolder(PluginCall call) {
+        String source = call.getString("source", "whatsapp");
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        if (Build.VERSION.SDK_INT >= 26) {
+            String docId = null;
+            if ("whatsapp".equals(source)) {
+                if (new File("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers").exists()) {
+                    docId = "primary:Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers";
+                } else if (new File("/storage/emulated/0/WhatsApp/Media/WhatsApp Stickers").exists()) {
+                    docId = "primary:WhatsApp/Media/WhatsApp Stickers";
+                } else {
+                    docId = "primary:Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers";
+                }
+            } else if ("whatsapp_business".equals(source)) {
+                if (new File("/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Stickers").exists()) {
+                    docId = "primary:Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Stickers";
+                } else {
+                    docId = "primary:Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Stickers";
+                }
+            }
+            if (docId != null) {
+                Uri initial = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId);
+                i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initial);
+            }
+        }
+        startActivityForResult(call, i, "pickStickerFolderResult");
+    }
+
+    @ActivityCallback
+    private void pickStickerFolderResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Uri uri = result.getData() != null ? result.getData().getData() : null;
+        JSObject r = new JSObject();
+        if (result.getResultCode() != Activity.RESULT_OK || uri == null) {
+            r.put("granted", false);
+            call.resolve(r);
+            return;
+        }
+        try {
+            int flags = result.getData().getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
+            getContext().getContentResolver().takePersistableUriPermission(uri, flags == 0 ? Intent.FLAG_GRANT_READ_URI_PERMISSION : flags);
+        } catch (Exception ignored) {
+            // Some third-party file providers don't support persistable URI grants; still usable for this session.
+        }
+        String source = call.getString("source", "whatsapp");
+        String label = folderLabelFromTree(uri, source);
+        try {
+            JSONArray saved = loadSavedFolders();
+            JSONArray next = new JSONArray();
+            JSONObject entry = new JSONObject();
+            entry.put("treeUri", uri.toString());
+            entry.put("label", label);
+            entry.put("source", source);
+            next.put(entry);
+            for (int i = 0; i < saved.length(); i++) {
+                JSONObject o = saved.optJSONObject(i);
+                if (o != null && !uri.toString().equals(o.optString("treeUri"))) next.put(o);
+            }
+            saveFolders(next);
+        } catch (Exception ignored) {
+        }
+        r.put("granted", true);
+        r.put("treeUri", uri.toString());
+        r.put("label", label);
+        r.put("source", source);
+        call.resolve(r);
+    }
+
+    private String folderLabelFromTree(Uri tree, String source) {
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(tree);
+            int slash = docId.lastIndexOf('/');
+            String seg = slash >= 0 ? docId.substring(slash + 1) : docId;
+            if (!seg.isEmpty() && !"primary:".equals(seg)) return seg;
+        } catch (Exception ignored) {
+        }
+        return "whatsapp_business".equals(source) ? "WhatsApp Business" : "WhatsApp Stickers";
+    }
+
+    private static class StickerMeta {
+        String uri;
+        String name;
+        String mime;
+        long size;
+        long modified;
+        String pack;
+    }
+
+    private static boolean isSupportedStickerName(String name) {
+        if (name == null || name.startsWith(".")) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".webp") || lower.endsWith(".png") || lower.endsWith(".gif");
+    }
+
+    private void queryStickerDir(Uri tree, String parentDocId, String pack, int depth, List<StickerMeta> out) {
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId);
+        String[] projection = new String[]{
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        };
+        try (Cursor c = getContext().getContentResolver().query(childrenUri, projection, null, null, null)) {
+            if (c == null) return;
+            while (c.moveToNext()) {
+                String docId = c.getString(0);
+                String name = c.getString(1);
+                String mime = c.getString(2);
+                long size = c.isNull(3) ? 0L : c.getLong(3);
+                long modified = c.isNull(4) ? 0L : c.getLong(4);
+                if (name == null || name.startsWith(".")) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    if (depth < 1 && !"Sent".equalsIgnoreCase(name) && !"Private".equalsIgnoreCase(name)) {
+                        queryStickerDir(tree, docId, name, depth + 1, out);
+                    }
+                    continue;
+                }
+                if (!isSupportedStickerName(name) || size <= 0 || size > MAX_STICKER_BYTES) continue;
+                StickerMeta m = new StickerMeta();
+                m.uri = DocumentsContract.buildDocumentUriUsingTree(tree, docId).toString();
+                m.name = name;
+                m.mime = mime != null ? mime : guessMime(name);
+                m.size = size;
+                m.modified = modified;
+                m.pack = pack;
+                out.add(m);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String guessMime(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".gif")) return "image/gif";
+        if (lower.endsWith(".png")) return "image/png";
+        return "image/webp";
+    }
+
+    @PluginMethod
+    public void listStickerFolder(PluginCall call) {
+        String treeStr = call.getString("treeUri", "");
+        if (treeStr.isEmpty()) {
+            call.reject("Missing treeUri");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                Uri tree = Uri.parse(treeStr);
+                String rootId = DocumentsContract.getTreeDocumentId(tree);
+                String defaultPack = folderLabelFromTree(tree, "whatsapp");
+                List<StickerMeta> found = new ArrayList<>();
+                queryStickerDir(tree, rootId, defaultPack, 0, found);
+                Collections.sort(found, (a, b) -> Long.compare(b.modified, a.modified));
+                JSArray files = new JSArray();
+                for (StickerMeta m : found) {
+                    JSObject o = new JSObject();
+                    o.put("uri", m.uri);
+                    o.put("name", m.name);
+                    o.put("mime", m.mime);
+                    o.put("size", m.size);
+                    o.put("modified", m.modified);
+                    o.put("pack", m.pack);
+                    files.put(o);
+                }
+                JSObject r = new JSObject();
+                r.put("files", files);
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject("Could not read sticker folder: " + e.getMessage());
+            }
+        }).start();
+    }
+
+    private static boolean isAnimatedWebpBytes(byte[] b) {
+        if (b.length < 16) return false;
+        if (b[0] != 'R' || b[1] != 'I' || b[2] != 'F' || b[3] != 'F') return false;
+        if (b[8] != 'W' || b[9] != 'E' || b[10] != 'B' || b[11] != 'P') return false;
+        int limit = Math.min(b.length - 4, 512);
+        for (int i = 12; i < limit; i++) {
+            if (b[i] == 'A' && b[i + 1] == 'N' && b[i + 2] == 'I' && b[i + 3] == 'M') return true;
+        }
+        return false;
+    }
+
+    private static String sniffMime(byte[] b, String fallback) {
+        if (b.length >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+            && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') return "image/webp";
+        if (b.length >= 4 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F' && b[3] == '8') return "image/gif";
+        if (b.length >= 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return "image/png";
+        return fallback != null && !fallback.isEmpty() ? fallback : "image/webp";
+    }
+
+    private static String sha256Hex(byte[] b) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        byte[] dig = md.digest(b);
+        StringBuilder sb = new StringBuilder(dig.length * 2);
+        for (byte x : dig) sb.append(String.format(Locale.ROOT, "%02x", x & 0xFF));
+        return sb.toString();
+    }
+
+    private static byte[] readCapped(InputStream in, long maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        long total = 0;
+        int n;
+        while ((n = in.read(buf)) != -1) {
+            total += n;
+            if (total > maxBytes) return null;
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    @PluginMethod
+    public void readStickerBatch(PluginCall call) {
+        JSArray req = call.getArray("items");
+        if (req == null) {
+            call.reject("Missing items");
+            return;
+        }
+        new Thread(() -> {
+            JSArray out = new JSArray();
+            int count = Math.min(req.length(), 15);
+            for (int i = 0; i < count; i++) {
+                try {
+                    JSONObject item = req.getJSONObject(i);
+                    String uriStr = item.getString("uri");
+                    String name = item.optString("name", "sticker.webp");
+                    String fallbackMime = item.optString("mime", guessMime(name));
+                    String pack = item.optString("pack", "WhatsApp Stickers");
+                    byte[] bytes;
+                    try (InputStream in = getContext().getContentResolver().openInputStream(Uri.parse(uriStr))) {
+                        if (in == null) continue;
+                        bytes = readCapped(in, MAX_STICKER_BYTES);
+                    }
+                    if (bytes == null || bytes.length == 0) continue;
+                    String mime = sniffMime(bytes, fallbackMime);
+                    boolean animated = "image/gif".equals(mime) || isAnimatedWebpBytes(bytes);
+                    JSObject j = new JSObject();
+                    j.put("uri", uriStr);
+                    j.put("name", name);
+                    j.put("mime", mime);
+                    j.put("pack", pack);
+                    j.put("hash", sha256Hex(bytes));
+                    j.put("animated", animated);
+                    j.put("data", Base64.encodeToString(bytes, Base64.NO_WRAP));
+                    out.put(j);
+                } catch (Exception ignored) {
+                    // Skip unreadable individual files so one bad file doesn't stop a 500-sticker import.
+                }
+            }
+            JSObject r = new JSObject();
+            r.put("items", out);
+            call.resolve(r);
+        }).start();
     }
 }

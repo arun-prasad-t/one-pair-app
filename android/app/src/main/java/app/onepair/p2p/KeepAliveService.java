@@ -86,7 +86,7 @@ public class KeepAliveService extends Service {
         PendingIntent open = PendingIntent.getActivity(ctx, 1, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_heart)
-            .setColor(0xFFE8577E)
+            .setColor(0xFF6B3FA0)
             .setContentTitle(audio ? "OnePair call in progress" : "OnePair is reachable")
             .setContentText(audio ? "Tap to return to your call" : "Listening for messages and calls from your pair")
             .setOngoing(true)
@@ -135,7 +135,7 @@ public class KeepAliveService extends Service {
         try {
             Notification n = new NotificationCompat.Builder(this, OnePairNativePlugin.CH_MESSAGES)
                 .setSmallIcon(R.drawable.ic_stat_heart)
-                .setColor(0xFFE8577E)
+                .setColor(0xFF6B3FA0)
                 .setContentTitle("OnePair was closed")
                 .setContentText("Tap to stay reachable for messages and calls")
                 .setAutoCancel(true)

@@ -6,7 +6,7 @@ import {useActiveSpace, useSpaceVersion} from '../lib/spaces'
 import type {Stroke} from '../lib/types'
 import {cx, uid} from '../lib/util'
 
-const COLORS = ['#1b1520', '#e8577e', '#ff7a59', '#f5b031', '#3fbf7f', '#1fb5c9', '#4c7dff', '#7c5cff', '#ffffff']
+const COLORS = ['#1c1724', '#6b3fa0', '#8b46b5', '#b8427c', '#4f46a8', '#c45b33', '#b07b28', '#0f5c56', '#ffffff']
 const SIZES = [3, 7, 14]
 const W = 900
 const H = 1200
@@ -90,44 +90,51 @@ export default function Doodle() {
     }, 'image/webp', 0.9)
 
   return (
-    <div className="screen full">
+    <main className="screen full">
       <TopBar
         title="Doodle together"
         sub={space.online ? 'Live with ' + space.peerProfile().name : 'Syncs when you are both online'}
         right={
-          <button className="icon-btn" onClick={sendToChat} aria-label="Send to chat">
-            <Send size={18} />
+          <button type="button" className="icon-btn accent" onClick={sendToChat} aria-label="Send doodle to chat">
+            <Send size={17} aria-hidden="true" />
           </button>
         }
       />
       <canvas ref={ref} width={W} height={H} className="doodle" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
       <div className="card tight" style={{marginTop: 12}}>
-        <div className="row" style={{overflowX: 'auto', paddingBottom: 4}}>
+        <div className="row" style={{overflowX: 'auto', paddingBottom: 6}}>
           {COLORS.map(c => (
-            <button key={c} className={cx('swatch', c === color && 'on')} style={{background: c, boxShadow: c === '#ffffff' ? 'inset 0 0 0 1px #ccc' : undefined}} onClick={() => setColor(c)} aria-label={c} />
+            <button
+              key={c}
+              type="button"
+              className={cx('swatch', c === color && 'on')}
+              style={{background: c, boxShadow: c === '#ffffff' ? 'inset 0 0 0 1px #ccc' : undefined}}
+              onClick={() => setColor(c)}
+              aria-label={`Color ${c}`}
+            />
           ))}
         </div>
-        <div className="row between" style={{marginTop: 10}}>
+        <div className="row between" style={{marginTop: 8}}>
           <div className="row">
             {SIZES.map(s => (
-              <button key={s} className={cx('chip', s === size && 'on')} onClick={() => setSize(s)}>
+              <button key={s} type="button" className={cx('chip', s === size && 'on')} onClick={() => setSize(s)} aria-label={`Brush size ${s}`}>
                 <span style={{width: s + 2, height: s + 2, borderRadius: '50%', background: 'currentColor', display: 'inline-block'}} />
               </button>
             ))}
-            <button className={cx('chip', color === '#ffffff' && 'on')} onClick={() => setColor('#ffffff')} aria-label="Eraser">
-              <Eraser size={16} />
+            <button type="button" className={cx('chip', color === '#ffffff' && 'on')} onClick={() => setColor('#ffffff')} aria-label="Eraser">
+              <Eraser size={16} aria-hidden="true" />
             </button>
           </div>
           <div className="row">
-            <button className="icon-btn" onClick={undo} aria-label="Undo">
-              <Undo2 size={18} />
+            <button type="button" className="icon-btn" onClick={undo} aria-label="Undo last stroke">
+              <Undo2 size={17} aria-hidden="true" />
             </button>
-            <button className="icon-btn" onClick={() => confirm('Clear the canvas for both of you?') && space.doodle.delete(0, space.doodle.length)} aria-label="Clear">
-              <Trash2 size={18} />
+            <button type="button" className="icon-btn" onClick={() => confirm('Clear the canvas for both of you?') && space.doodle.delete(0, space.doodle.length)} aria-label="Clear canvas">
+              <Trash2 size={17} aria-hidden="true" />
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </main>
   )
 }

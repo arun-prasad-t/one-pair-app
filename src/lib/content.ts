@@ -274,23 +274,28 @@ export const OPEN_WHEN = [
   'Open on your birthday'
 ]
 
-export const STICKERS = ['❤️', '🥰', '😂', '🥺', '🔥', '✨', '🎉', '🤗', '😘', '👀', '💯', '🌹', '🍕', '☕', '🫶', '😴']
+export const STICKERS = [
+  '❤️', '🥰', '😂', '🥺', '🔥', '✨', '🎉', '🤗',
+  '😘', '👀', '💯', '🌹', '🍕', '☕', '🫶', '😴',
+  '💜', '🦋', '🌙', '⭐', '😭', '😍', '🤭', '😎',
+  '🤩', '💋', '🫂', '🙌', '🥳', '🍀', '🎵', '💫'
+]
 
 // ---------- Wallpapers ----------
 
 export const GRADIENTS: Record<string, string> = {
-  dusk: 'radial-gradient(120% 80% at 10% 0%, #ff7aa2 0%, transparent 55%), radial-gradient(100% 80% at 100% 20%, #7c5cff 0%, transparent 60%), radial-gradient(120% 90% at 50% 100%, #1fb5c9 0%, transparent 60%), #1a1124',
-  peach: 'linear-gradient(160deg, #ffd1b3 0%, #ff9a9e 45%, #fad0c4 100%)',
-  ocean: 'linear-gradient(170deg, #0f2027 0%, #203a43 50%, #2c5364 100%)',
-  mint: 'linear-gradient(150deg, #d4fc79 0%, #96e6a1 100%)',
-  lavender: 'linear-gradient(160deg, #e0c3fc 0%, #8ec5fc 100%)',
-  midnight: 'radial-gradient(80% 60% at 70% 10%, #3b2a7a 0%, transparent 60%), radial-gradient(70% 50% at 20% 90%, #7a2a5b 0%, transparent 60%), #0b0b14',
-  sunset: 'linear-gradient(180deg, #ff512f 0%, #f09819 50%, #ffd194 100%)',
-  forest: 'linear-gradient(160deg, #134e5e 0%, #71b280 100%)',
-  candy: 'linear-gradient(135deg, #f093fb 0%, #f5576c 100%)',
-  aurora: 'radial-gradient(90% 60% at 20% 20%, #00f5a0 0%, transparent 55%), radial-gradient(90% 60% at 80% 30%, #00d9f5 0%, transparent 55%), radial-gradient(80% 60% at 50% 90%, #8a2be2 0%, transparent 60%), #071a2b',
-  paper: 'linear-gradient(180deg, #fbf6ee 0%, #f3eadb 100%)',
-  noir: '#000'
+  dusk: 'radial-gradient(110% 75% at 12% 0%, #64379e 0%, transparent 56%), radial-gradient(95% 80% at 95% 18%, #bd74a0 0%, transparent 58%), radial-gradient(120% 90% at 50% 100%, #261845 0%, transparent 64%), #130f1a',
+  peach: 'linear-gradient(160deg, #f3d7be 0%, #e7a994 48%, #d7b7a3 100%)',
+  ocean: 'linear-gradient(170deg, #102427 0%, #1d3c40 50%, #2d5a5f 100%)',
+  mint: 'linear-gradient(150deg, #d7e6cf 0%, #9ec2ae 100%)',
+  lavender: 'linear-gradient(160deg, #e7dcf8 0%, #c6b1ec 52%, #a88ed8 100%)',
+  midnight: 'radial-gradient(80% 60% at 72% 12%, #4a2878 0%, transparent 62%), radial-gradient(70% 55% at 18% 88%, #6d2e5f 0%, transparent 62%), #0f0b17',
+  sunset: 'linear-gradient(180deg, #9d4e31 0%, #cb8147 52%, #e9cba1 100%)',
+  forest: 'linear-gradient(160deg, #0f3a36 0%, #2d6255 55%, #6d9581 100%)',
+  candy: 'linear-gradient(135deg, #c9737d 0%, #a4495d 100%)',
+  aurora: 'radial-gradient(90% 60% at 18% 20%, #5b2f9e 0%, transparent 56%), radial-gradient(90% 60% at 82% 28%, #8a47b5 0%, transparent 58%), radial-gradient(80% 60% at 48% 92%, #2e266d 0%, transparent 62%), #0e091a',
+  paper: 'linear-gradient(180deg, #f8f3e8 0%, #ede4d3 100%)',
+  noir: '#090908'
 }
 
 export const dailyImageUrl = (seed: string, w = 1080, h = 1920) => `https://picsum.photos/seed/onepair-${seed}/${w}/${h}`

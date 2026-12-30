@@ -1,40 +1,93 @@
-import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {
   Camera,
-  CornerUpLeft,
+  Check,
+  CheckCheck,
+  ChevronDown,
   Copy,
+  CornerUpLeft,
   File as FileIcon,
   Image as ImageIcon,
+  Keyboard,
   MapPin,
+  MessageCircleHeart,
   Mic,
+  MoreHorizontal,
+  Paperclip,
   Pause,
   Phone,
   Play,
-  Plus,
   Send,
   Smile,
+  Sparkles,
+  Sticker,
   Trash2,
   Video,
   X
 } from 'lucide-react'
 import {useWallpaperCss} from '../App'
-import {Avatar, flashEl, MediaImg, Sheet, useFocusTarget, useMediaUrl, Viewer} from '../components/ui'
-import {STICKERS, TOUCHES} from '../lib/content'
+import {PackSticker, recordRecentSticker, StickerMakerSheet, StickerTray, WhatsAppImportSheet, type PackStickerDef} from '../components/Stickers'
+import {Avatar, Empty, flashEl, MediaImg, Sheet, useFocusTarget, useMediaUrl, Viewer} from '../components/ui'
+import {TOUCHES} from '../lib/content'
 import {getMedia} from '../lib/idb'
 import {getPosition} from '../lib/location'
-import {compressImage, pickFiles, saveBlob, VoiceRecorder} from '../lib/media'
+import {compressImage, compressSticker, pickFiles, saveBlob, VoiceRecorder} from '../lib/media'
 import {toast} from '../lib/notify'
 import {haptic, isAppHidden, onAppVisibility} from '../lib/platform'
 import {nativeBridge} from '../lib/native'
 import {settings} from '../lib/settings'
 import type {Space} from '../lib/space'
 import {useActiveSpace, useSpaceVersion} from '../lib/spaces'
-import type {Msg} from '../lib/types'
+import type {ImportedSticker} from '../lib/stickerLibrary'
+import type {CustomSticker, Msg} from '../lib/types'
 import {cx, fmtAgo, fmtBytes, fmtDay, fmtDuration, fmtTime, URL_RE} from '../lib/util'
 
 const PAGE = 60
-const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥']
+const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥', '🥰', '🙏']
 const EMOJI_ONLY = /^(\p{Extended_Pictographic}|\p{Emoji_Component}|\s){1,8}$/u
+
+const summarizeMsg = (m: Msg, deleted: boolean): string => {
+  if (deleted) return 'Deleted message'
+  switch (m.kind) {
+    case 'text':
+      return m.text ?? ''
+    case 'image':
+      return '📷 Photo'
+    case 'video':
+      return '🎬 Video'
+    case 'audio':
+      return `🎤 Voice message (${fmtDuration(m.dur ?? 0)})`
+    case 'file':
+      return `📎 ${m.name ?? 'File'}`
+    case 'location':
+      return `📍 ${m.text || 'Shared location'}`
+    case 'sticker':
+      if (m.mediaId) return m.name ? `✨ ${m.name}` : '✨ Sticker'
+      if (m.text?.startsWith('pack:')) return `✨ ${m.name || 'Sticker'}`
+      return `${m.text ?? '✨'} Sticker`
+    case 'touch':
+      return `${TOUCHES[m.text ?? '']?.emoji ?? '💫'} ${TOUCHES[m.text ?? '']?.label ?? 'Tap'}`
+    case 'call':
+      return m.call?.missed ? '📞 Missed call' : `📞 ${m.call?.video ? 'Video' : 'Voice'} call`
+    default:
+      return m.text ?? ''
+  }
+}
+
+const ReplyThumb = ({m, deleted}: {m: Msg; deleted: boolean}) => {
+  if (deleted) return null
+  if ((m.kind === 'image' || m.kind === 'sticker') && m.mediaId) {
+    return <MediaImg id={m.mediaId} className="reply-thumb" />
+  }
+  if (m.kind === 'sticker' && m.text?.startsWith('pack:')) {
+    return (
+      <span className="reply-thumb pack">
+        <PackSticker id={m.text.slice(5)} size={32} />
+      </span>
+    )
+  }
+  return null
+}
 
 const Linkified = ({text}: {text: string}) => {
   const parts: React.ReactNode[] = []
@@ -78,6 +131,7 @@ const AudioMsg = ({id, dur}: {id: string; dur?: number}) => {
   return (
     <div className="audio-msg">
       <button
+        type="button"
         className="icon-btn"
         style={{width: 36, height: 36, background: 'rgba(127,127,127,.2)', color: 'inherit'}}
         disabled={!url}
@@ -89,7 +143,7 @@ const AudioMsg = ({id, dur}: {id: string; dur?: number}) => {
       <div className="bar">
         <i style={{width: `${dur ? Math.min(100, (t / dur) * 100) : 0}%`}} />
       </div>
-      <span className="tiny">{fmtDuration(playing ? t : dur ?? 0)}</span>
+      <span className="tiny tabular">{fmtDuration(playing ? t : dur ?? 0)}</span>
       {url && (
         <audio
           ref={ref}
@@ -140,28 +194,231 @@ const VideoMsg = ({id}: {id: string}) => {
 type BubbleProps = {
   m: Msg
   mine: boolean
+  myId: string
   gap: boolean
+  grouped: boolean
+  showMeta: boolean
   reacts?: Record<string, string>
   deleted: boolean
   reply?: Msg
+  replyDeleted: boolean
   progress?: number
   seen: boolean
   peerName: string
   onLong: (m: Msg) => void
+  onReply: (m: Msg) => void
+  onJump: (id: string) => void
   onView: (m: Msg) => void
   onReact: (m: Msg) => void
 }
 
-const Bubble = memo(function Bubble({m, mine, gap, reacts, deleted, reply, progress, seen, peerName, onLong, onView, onReact}: BubbleProps) {
+const Bubble = memo(function Bubble({
+  m,
+  mine,
+  myId,
+  gap,
+  grouped,
+  showMeta,
+  reacts,
+  deleted,
+  reply,
+  replyDeleted,
+  progress,
+  seen,
+  peerName,
+  onLong,
+  onReply,
+  onJump,
+  onView,
+  onReact
+}: BubbleProps) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const lastTap = useRef(0)
+  const justSwipedRef = useRef(0)
+  const rowRef = useRef<HTMLDivElement>(null)
+  const slideRef = useRef<HTMLDivElement>(null)
+  const leftIcoRef = useRef<HTMLSpanElement>(null)
+  const rightIcoRef = useRef<HTMLSpanElement>(null)
+  const cbRef = useRef({onLong, onReply, deleted, m})
+  cbRef.current = {onLong, onReply, deleted, m}
+
+  const clearLong = () => clearTimeout(timer.current)
+
+  // Imperative full-row bidirectional swipe-to-reply (right = WhatsApp, left = Telegram).
+  useEffect(() => {
+    const row = rowRef.current
+    const slide = slideRef.current
+    const leftIco = leftIcoRef.current
+    const rightIco = rightIcoRef.current
+    if (!row || !slide) return
+
+    let active = false
+    let locked = false
+    let armed = false
+    let startX = 0
+    let startY = 0
+    let pointerMode: 'none' | 'touch' | 'mouse' = 'none'
+
+    const resetVisual = (animate: boolean) => {
+      row.classList.remove('swiping')
+      slide.style.transition = animate ? 'transform 0.22s cubic-bezier(.22,.85,.28,1)' : 'none'
+      slide.style.transform = 'translate3d(0px, 0px, 0px)'
+      if (leftIco) {
+        leftIco.style.opacity = '0'
+        leftIco.style.transform = 'translateY(-50%) scale(0.6)'
+        leftIco.classList.remove('armed')
+      }
+      if (rightIco) {
+        rightIco.style.opacity = '0'
+        rightIco.style.transform = 'translateY(-50%) scale(0.6)'
+        rightIco.classList.remove('armed')
+      }
+    }
+
+    const applyDrag = (dx: number) => {
+      const sign = dx < 0 ? -1 : 1
+      const offset = sign * Math.min(68, Math.pow(Math.abs(dx), 0.88) * 1.32)
+      const pct = Math.min(1, Math.abs(offset) / 42)
+      const isArmed = Math.abs(offset) >= 42
+      if (isArmed && !armed) {
+        armed = true
+        haptic('light')
+      } else if (!isArmed && armed) {
+        armed = false
+      }
+      slide.style.transition = 'none'
+      slide.style.transform = `translate3d(${offset}px, 0px, 0px)`
+      const activeIco = offset > 0 ? leftIco : rightIco
+      const otherIco = offset > 0 ? rightIco : leftIco
+      if (activeIco) {
+        activeIco.style.opacity = String(pct)
+        activeIco.style.transform = `translateY(-50%) scale(${0.65 + pct * 0.35})`
+        activeIco.classList.toggle('armed', isArmed)
+      }
+      if (otherIco) {
+        otherIco.style.opacity = '0'
+        otherIco.classList.remove('armed')
+      }
+    }
+
+    const begin = (x: number, y: number, mode: 'touch' | 'mouse', target: EventTarget | null) => {
+      if (target instanceof HTMLElement && target.closest('.msg-act-btn, .reacts, video, audio')) return false
+      active = true
+      locked = false
+      armed = false
+      startX = x
+      startY = y
+      pointerMode = mode
+      if (mode === 'touch') {
+        clearLong()
+        timer.current = setTimeout(() => {
+          if (active && !locked) cbRef.current.onLong(cbRef.current.m)
+        }, 420)
+      }
+      return true
+    }
+
+    const move = (x: number, y: number, ev?: Event) => {
+      if (!active) return
+      const dx = x - startX
+      const dy = y - startY
+      if (!locked) {
+        if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx)) {
+          active = false
+          clearLong()
+          return
+        }
+        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+          if (cbRef.current.deleted) {
+            active = false
+            clearLong()
+            return
+          }
+          locked = true
+          clearLong()
+          row.classList.add('swiping')
+          ev?.preventDefault()
+        } else {
+          if (Math.abs(dx) > 7) clearLong()
+          return
+        }
+      }
+      if (locked) {
+        ev?.preventDefault()
+        applyDrag(dx)
+      }
+    }
+
+    const finish = (cancelled: boolean) => {
+      clearLong()
+      const shouldReply = !cancelled && locked && armed && !cbRef.current.deleted
+      const wasLocked = locked
+      active = false
+      locked = false
+      armed = false
+      pointerMode = 'none'
+      if (wasLocked) {
+        justSwipedRef.current = Date.now()
+        resetVisual(true)
+      }
+      if (shouldReply) cbRef.current.onReply(cbRef.current.m)
+    }
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return
+      begin(e.touches[0].clientX, e.touches[0].clientY, 'touch', e.target)
+    }
+    const onTouchMove = (e: TouchEvent) => {
+      if (pointerMode !== 'touch' || e.touches.length !== 1) return
+      move(e.touches[0].clientX, e.touches[0].clientY, e)
+    }
+    const onTouchEnd = () => {
+      if (pointerMode !== 'touch') return
+      finish(false)
+    }
+    const onTouchCancel = () => {
+      if (pointerMode !== 'touch') return
+      finish(true)
+    }
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return
+      if (!begin(e.clientX, e.clientY, 'mouse', e.target)) return
+      const onWinMove = (ev: MouseEvent) => move(ev.clientX, ev.clientY, ev)
+      const onWinUp = () => {
+        window.removeEventListener('mousemove', onWinMove)
+        window.removeEventListener('mouseup', onWinUp)
+        finish(false)
+      }
+      window.addEventListener('mousemove', onWinMove)
+      window.addEventListener('mouseup', onWinUp)
+    }
+
+    row.addEventListener('touchstart', onTouchStart, {passive: true})
+    row.addEventListener('touchmove', onTouchMove, {passive: false})
+    row.addEventListener('touchend', onTouchEnd, {passive: true})
+    row.addEventListener('touchcancel', onTouchCancel, {passive: true})
+    row.addEventListener('mousedown', onMouseDown)
+    return () => {
+      clearLong()
+      row.removeEventListener('touchstart', onTouchStart)
+      row.removeEventListener('touchmove', onTouchMove)
+      row.removeEventListener('touchend', onTouchEnd)
+      row.removeEventListener('touchcancel', onTouchCancel)
+      row.removeEventListener('mousedown', onMouseDown)
+    }
+  }, [])
+
+  const safeView = (msg: Msg) => {
+    if (Date.now() - justSwipedRef.current < 280) return
+    onView(msg)
+  }
+
   const press = {
-    onPointerDown: () => (timer.current = setTimeout(() => onLong(m), 420)),
-    onPointerUp: () => clearTimeout(timer.current),
-    onPointerLeave: () => clearTimeout(timer.current),
-    onPointerMove: () => clearTimeout(timer.current),
     onContextMenu: (e: React.MouseEvent) => (e.preventDefault(), onLong(m)),
-    onClick: () => {
+    onClick: (e: React.MouseEvent) => {
+      if (Date.now() - justSwipedRef.current < 280) return
+      if ((e.target as HTMLElement).closest('button, a')) return
       if (Date.now() - lastTap.current < 280) onReact(m)
       lastTap.current = Date.now()
     }
@@ -184,16 +441,23 @@ const Bubble = memo(function Bubble({m, mine, gap, reacts, deleted, reply, progr
     )
   if (m.kind === 'system') return <div className="system-msg" data-mid={m.id}>{m.text}</div>
 
-  const emojiOnly = (m.kind === 'text' && m.text && EMOJI_ONLY.test(m.text)) || m.kind === 'sticker'
+  const isCustomSticker = m.kind === 'sticker' && !!m.mediaId && !deleted
+  const isPackSticker = m.kind === 'sticker' && !m.mediaId && !!m.text?.startsWith('pack:') && !deleted
+  const emojiOnly = ((m.kind === 'text' && m.text && EMOJI_ONLY.test(m.text)) || (m.kind === 'sticker' && !isCustomSticker && !isPackSticker)) && !deleted
   const firstUrl = m.kind === 'text' ? m.text?.match(URL_RE)?.[0] : undefined
   const isMedia = m.kind === 'image' || m.kind === 'video'
+  const isSticker = isCustomSticker || isPackSticker || (m.kind === 'sticker' && !deleted)
 
   let body: React.ReactNode
-  if (deleted) body = <i style={{opacity: 0.6}}>Message deleted</i>
-  else
+  if (deleted) body = <i style={{opacity: 0.65}}>Message deleted</i>
+  else if (isCustomSticker) {
+    body = <MediaImg id={m.mediaId!} className="sticker-img" onClick={() => safeView(m)} />
+  } else if (isPackSticker) {
+    body = <PackSticker id={m.text!.slice(5)} size={136} />
+  } else
     switch (m.kind) {
       case 'image':
-        body = <MediaImg id={m.mediaId!} style={m.w && m.h ? {aspectRatio: `${m.w}/${m.h}`, maxWidth: 260} : {maxWidth: 260}} onClick={() => onView(m)} />
+        body = <MediaImg id={m.mediaId!} style={m.w && m.h ? {aspectRatio: `${m.w}/${m.h}`, maxWidth: 260} : {maxWidth: 260}} onClick={() => safeView(m)} />
         break
       case 'video':
         body = <VideoMsg id={m.mediaId!} />
@@ -226,25 +490,93 @@ const Bubble = memo(function Bubble({m, mine, gap, reacts, deleted, reply, progr
         )
     }
 
-  return (
-    <div className={cx('msg', mine ? 'me' : 'them', gap && 'gap')} data-mid={m.id}>
-      <div className={cx('bubble', isMedia && !deleted && 'media', emojiOnly && !deleted && 'emoji')} {...press}>
-        {reply && !deleted && <div className="reply-quote ellipsis">{reply.kind === 'text' ? reply.text : reply.kind === 'image' ? '📷 Photo' : reply.kind}</div>}
-        {body}
-        {progress !== undefined && progress < 1 && <div className="progress-ring">{Math.round(progress * 100)}%</div>}
+  const replyBlock = reply && !deleted && (
+    <button
+      type="button"
+      className={cx('reply-quote', isSticker && 'on-sticker')}
+      onClick={e => {
+        e.stopPropagation()
+        if (Date.now() - justSwipedRef.current < 280) return
+        onJump(reply.id)
+      }}
+      aria-label={`Jump to replied message from ${reply.from === myId ? 'You' : peerName}`}
+    >
+      <div className="reply-quote-copy">
+        <span className="reply-quote-sender">{reply.from === myId ? 'You' : peerName}</span>
+        <span className="reply-quote-text ellipsis">{summarizeMsg(reply, replyDeleted)}</span>
       </div>
-      {reacts && Object.keys(reacts).length > 0 && <div className="reacts">{Object.values(reacts).join('')}</div>}
-      {gap !== undefined && (
+      <ReplyThumb m={reply} deleted={replyDeleted} />
+    </button>
+  )
+
+  return (
+    <div className={cx('msg', mine ? 'me' : 'them', gap && 'gap', grouped && 'grouped')} data-mid={m.id}>
+      <div className="msg-row-wrap" ref={rowRef}>
+        <span className="swipe-reply-ico left" ref={leftIcoRef} aria-hidden="true">
+          <CornerUpLeft size={16} />
+        </span>
+        <span className="swipe-reply-ico right" ref={rightIcoRef} aria-hidden="true">
+          <CornerUpLeft size={16} />
+        </span>
+        <div className="msg-slide" ref={slideRef} {...press}>
+          <div className={cx('msg-actions', mine ? 'left' : 'right')}>
+            {!deleted && (
+              <button type="button" className="msg-act-btn" onClick={() => onReply(m)} aria-label="Reply to message">
+                <CornerUpLeft size={15} aria-hidden="true" />
+              </button>
+            )}
+            <button type="button" className="msg-act-btn" onClick={() => onLong(m)} aria-label="Message actions">
+              <MoreHorizontal size={15} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="msg-stack">
+            {isSticker && replyBlock}
+            <div className={cx('bubble', isMedia && !deleted && 'media', (isCustomSticker || isPackSticker) && 'sticker-bubble', emojiOnly && 'emoji')}>
+              {!isSticker && replyBlock}
+              {body}
+              {progress !== undefined && progress < 1 && <div className="progress-ring">{Math.round(progress * 100)}%</div>}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {reacts && Object.keys(reacts).length > 0 && (
+        <button type="button" className="reacts" onClick={() => onLong(m)} aria-label="Change reaction">
+          {Object.values(reacts).join('')}
+        </button>
+      )}
+      {showMeta && (
         <div className="meta">
-          {fmtTime(m.ts)}
-          {mine && seen && ' · Seen'}
+          <span>{fmtTime(m.ts)}</span>
+          {mine && (seen ? <CheckCheck size={14} className="seen-ico" aria-label="Seen" /> : <Check size={13} aria-label="Sent" />)}
         </div>
       )}
     </div>
   )
 })
 
-const Composer = ({space, reply, clearReply}: {space: Space; reply: Msg | null; clearReply: () => void}) => {
+const Composer = ({
+  space,
+  version,
+  peerName,
+  reply,
+  replyDeleted,
+  clearReply,
+  onOpenMaker,
+  onOpenImport,
+  taRef
+}: {
+  space: Space
+  version: number
+  peerName: string
+  reply: Msg | null
+  replyDeleted: boolean
+  clearReply: () => void
+  onOpenMaker: () => void
+  onOpenImport: () => void
+  taRef: React.RefObject<HTMLTextAreaElement | null>
+}) => {
   const [text, setText] = useState('')
   const [extra, setExtra] = useState(false)
   const [stickers, setStickers] = useState(false)
@@ -252,7 +584,6 @@ const Composer = ({space, reply, clearReply}: {space: Space; reply: Msg | null; 
   const [recT, setRecT] = useState(0)
   const enterToSend = settings.use(s => s.enterToSend)
   const typingRef = useRef(0)
-  const taRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     if (!rec) return
@@ -291,7 +622,7 @@ const Composer = ({space, reply, clearReply}: {space: Space; reply: Msg | null; 
           continue
         }
         const id = await space.addMedia(f, f.name)
-        space.addMessage({kind: 'video', mediaId: id, mime: f.type, size: f.size})
+        space.addMessage({kind: 'video', mediaId: id, mime: f.type, size: f.size, replyTo: reply?.id})
       } else {
         const {blob, w, h} = await compressImage(f)
         const id = await space.addMedia(blob)
@@ -307,17 +638,48 @@ const Composer = ({space, reply, clearReply}: {space: Space; reply: Msg | null; 
     if (!f) return
     if (f.size > 200 * 1024 * 1024) return toast({title: 'File too large', body: 'Max 200 MB'})
     const id = await space.addMedia(f, f.name)
-    space.addMessage({kind: 'file', mediaId: id, mime: f.type, name: f.name, size: f.size})
+    space.addMessage({kind: 'file', mediaId: id, mime: f.type, name: f.name, size: f.size, replyTo: reply?.id})
+    clearReply()
   }
 
   const sendLocation = async () => {
     setExtra(false)
     try {
       const p = await getPosition()
-      space.addMessage({kind: 'location', lat: p.lat, lng: p.lng, text: 'My location'})
+      space.addMessage({kind: 'location', lat: p.lat, lng: p.lng, text: 'My location', replyTo: reply?.id})
+      clearReply()
     } catch (e) {
       toast({title: 'Location unavailable', body: (e as Error).message})
     }
+  }
+
+  const sendEmojiSticker = (emoji: string) => {
+    space.addMessage({kind: 'sticker', text: emoji, replyTo: reply?.id})
+    recordRecentSticker(emoji)
+    clearReply()
+    haptic('light')
+  }
+
+  const sendPackSticker = (def: PackStickerDef) => {
+    space.addMessage({kind: 'sticker', text: `pack:${def.id}`, name: def.label, replyTo: reply?.id})
+    recordRecentSticker(`pack:${def.id}`)
+    clearReply()
+    haptic('light')
+  }
+
+  const sendCustomSticker = (item: CustomSticker) => {
+    space.addMessage({kind: 'sticker', mediaId: item.mediaId, mime: item.mime, name: item.label, replyTo: reply?.id})
+    recordRecentSticker(`custom:${item.id}`)
+    clearReply()
+    haptic('light')
+  }
+
+  const sendImportedSticker = (item: ImportedSticker) => {
+    space.shareMedia(item.mediaId)
+    space.addMessage({kind: 'sticker', mediaId: item.mediaId, mime: item.mime, name: item.label || item.pack, replyTo: reply?.id})
+    recordRecentSticker(`imp:${item.id}`)
+    clearReply()
+    haptic('light')
   }
 
   const startRec = async () => {
@@ -340,103 +702,137 @@ const Composer = ({space, reply, clearReply}: {space: Space; reply: Msg | null; 
     const out = await r.stop()
     if (!out) return
     const id = await space.addMedia(out.blob)
-    space.addMessage({kind: 'audio', mediaId: id, mime: out.blob.type, dur: out.dur})
+    space.addMessage({kind: 'audio', mediaId: id, mime: out.blob.type, dur: out.dur, replyTo: reply?.id})
+    clearReply()
   }
 
   return (
-    <>
+    <div className="composer-wrap">
       {reply && (
         <div className="reply-bar">
-          <CornerUpLeft size={16} color="var(--accent)" />
-          <span className="grow ellipsis">{reply.kind === 'text' ? reply.text : reply.kind}</span>
-          <button onClick={clearReply} aria-label="Cancel reply">
-            <X size={16} />
+          <div className="reply-bar-stripe" aria-hidden="true" />
+          <div className="grow" style={{minWidth: 0}}>
+            <div className="reply-bar-sender">{reply.from === space.me ? 'Replying to yourself' : `Replying to ${peerName}`}</div>
+            <div className="small muted ellipsis">{summarizeMsg(reply, replyDeleted)}</div>
+          </div>
+          <ReplyThumb m={reply} deleted={replyDeleted} />
+          <button type="button" className="icon-btn plain" style={{width: 34, height: 34}} onClick={clearReply} aria-label="Cancel reply">
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
       )}
+
       {extra && (
         <div className="composer-extra">
-          <button onClick={async () => sendImages(await pickFiles('image/*,video/*', true))}>
-            <span className="ico"><ImageIcon size={22} /></span>Gallery
+          <button type="button" onClick={async () => sendImages(await pickFiles('image/*,video/*', true))}>
+            <span className="ico"><ImageIcon size={21} /></span>Gallery
           </button>
-          <button onClick={async () => sendImages(await pickFiles('image/*', false, 'environment'))}>
-            <span className="ico"><Camera size={22} /></span>Camera
+          <button type="button" onClick={async () => sendImages(await pickFiles('image/*', false, 'environment'))}>
+            <span className="ico"><Camera size={21} /></span>Camera
           </button>
-          <button onClick={sendFile}>
-            <span className="ico"><FileIcon size={22} /></span>File
+          <button type="button" onClick={() => (setExtra(false), onOpenMaker())}>
+            <span className="ico"><Sticker size={21} /></span>Sticker
           </button>
-          <button onClick={sendLocation}>
-            <span className="ico"><MapPin size={22} /></span>Location
+          <button type="button" onClick={sendFile}>
+            <span className="ico"><FileIcon size={21} /></span>File
+          </button>
+          <button type="button" onClick={sendLocation}>
+            <span className="ico"><MapPin size={21} /></span>Location
           </button>
         </div>
       )}
+
       {stickers && (
-        <div className="composer-extra" style={{gridTemplateColumns: 'repeat(8, 1fr)'}}>
-          {STICKERS.map(s => (
-            <button key={s} style={{fontSize: 28}} onClick={() => (space.addMessage({kind: 'sticker', text: s}), setStickers(false))}>
-              {s}
-            </button>
-          ))}
-        </div>
+        <StickerTray
+          space={space}
+          version={version}
+          onSendEmoji={sendEmojiSticker}
+          onSendPack={sendPackSticker}
+          onSendCustom={sendCustomSticker}
+          onSendImported={sendImportedSticker}
+          onOpenMaker={onOpenMaker}
+          onOpenImport={onOpenImport}
+        />
       )}
-      {/* Buttons keep focus on the textarea so the keyboard stays open and nothing jumps under the finger. */}
+
       <div className="composer" onPointerDown={e => (e.target as HTMLElement).closest('button') && e.preventDefault()}>
         {rec ? (
           <>
-            <button className="icon-btn" onClick={() => stopRec(false)} aria-label="Cancel recording">
+            <button type="button" className="icon-btn" onClick={() => stopRec(false)} aria-label="Cancel recording">
               <Trash2 size={18} />
             </button>
             <div className="rec-bar">
               <span className="rec-dot" /> Recording {fmtDuration(recT)}
             </div>
-            <button className="icon-btn accent" onClick={() => stopRec(true)} aria-label="Send voice message">
+            <button type="button" className="icon-btn accent" onClick={() => stopRec(true)} aria-label="Send voice message">
               <Send size={18} />
             </button>
           </>
         ) : (
           <>
-            <button className="icon-btn" onClick={() => (setExtra(e => !e), setStickers(false))} aria-label="Attach">
-              {extra ? <X size={20} /> : <Plus size={20} />}
-            </button>
-            <textarea
-              ref={taRef}
-              rows={1}
-              placeholder="Message"
-              value={text}
-              onChange={e => onType(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && !e.shiftKey && (enterToSend || !('ontouchstart' in window))) {
-                  e.preventDefault()
-                  send()
-                }
-              }}
-              onPaste={e => {
-                const files = Array.from(e.clipboardData.files).filter(f => f.type.startsWith('image'))
-                if (files.length) {
-                  e.preventDefault()
-                  sendImages(files)
-                }
-              }}
-              style={{height: Math.min(140, 42 + Math.max(0, text.split('\n').length - 1) * 20)}}
-            />
-            {!text && (
-              <button className="icon-btn plain" onClick={() => (setStickers(s => !s), setExtra(false))} aria-label="Stickers">
-                <Smile size={22} />
+            <div className="composer-pill">
+              <button
+                type="button"
+                className={cx('pill-ico-btn', stickers && 'on')}
+                onClick={() => (setStickers(s => !s), setExtra(false))}
+                aria-label={stickers ? 'Close stickers' : 'Open stickers and emoji'}
+              >
+                {stickers ? <Keyboard size={21} aria-hidden="true" /> : <Smile size={21} aria-hidden="true" />}
               </button>
-            )}
-            {text ? (
-              <button className="icon-btn accent" onClick={send} aria-label="Send">
+              <textarea
+                ref={taRef}
+                rows={1}
+                placeholder="Message"
+                value={text}
+                onFocus={() => setStickers(false)}
+                onChange={e => onType(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.shiftKey && (enterToSend || !('ontouchstart' in window))) {
+                    e.preventDefault()
+                    send()
+                  }
+                }}
+                onPaste={e => {
+                  const files = Array.from(e.clipboardData.files).filter(f => f.type.startsWith('image'))
+                  if (files.length) {
+                    e.preventDefault()
+                    sendImages(files)
+                  }
+                }}
+                style={{height: Math.min(132, 42 + Math.max(0, text.split('\n').length - 1) * 20)}}
+              />
+              <button
+                type="button"
+                className={cx('pill-ico-btn', extra && 'on')}
+                onClick={() => (setExtra(e => !e), setStickers(false))}
+                aria-label="Attach"
+              >
+                {extra ? <X size={20} aria-hidden="true" /> : <Paperclip size={19} aria-hidden="true" />}
+              </button>
+              {!text && (
+                <button
+                  type="button"
+                  className="pill-ico-btn"
+                  onClick={async () => sendImages(await pickFiles('image/*', false, 'environment'))}
+                  aria-label="Quick camera"
+                >
+                  <Camera size={20} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            {text.trim() ? (
+              <button type="button" className="icon-btn accent" onClick={send} aria-label="Send">
                 <Send size={18} />
               </button>
             ) : (
-              <button className="icon-btn accent" onClick={startRec} aria-label="Record voice message">
+              <button type="button" className="icon-btn accent" onClick={startRec} aria-label="Record voice message">
                 <Mic size={18} />
               </button>
             )}
           </>
         )}
       </div>
-    </>
+    </div>
   )
 }
 
@@ -447,7 +843,12 @@ export default function Chat() {
   const [action, setAction] = useState<Msg | null>(null)
   const [reply, setReply] = useState<Msg | null>(null)
   const [view, setView] = useState<Msg | null>(null)
+  const [makerOpen, setMakerOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [showJumpBottom, setShowJumpBottom] = useState(false)
+  const pendingJumpRef = useRef<string | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
+  const taRef = useRef<HTMLTextAreaElement>(null)
   const stick = useRef(true)
   const wallpaper = useWallpaperCss()
   const theme = settings.use(s => s.theme)
@@ -466,29 +867,63 @@ export default function Chat() {
   const visible = all.slice(-limit)
   const byId = useMemo(() => new Map(all.map(m => [m.id, m])), [all])
 
+  const startReply = useCallback((m: Msg) => {
+    setReply(m)
+    requestAnimationFrame(() => taRef.current?.focus())
+  }, [])
+
+  const jumpTo = useCallback(
+    (id: string) => {
+      const idx = all.findIndex(m => m.id === id)
+      if (idx < 0) return toast({title: 'Original message not found'})
+      stick.current = false
+      const needed = all.length - idx + 8
+      if (needed > limit) {
+        pendingJumpRef.current = id
+        setLimit(needed)
+        return
+      }
+      flashEl(bodyRef.current?.querySelector(`[data-mid="${CSS.escape(id)}"]`) ?? null)
+    },
+    [all, limit]
+  )
+
+  useEffect(() => {
+    if (!pendingJumpRef.current) return
+    const id = pendingJumpRef.current
+    const el = bodyRef.current?.querySelector(`[data-mid="${CSS.escape(id)}"]`)
+    if (el) {
+      pendingJumpRef.current = null
+      flashEl(el)
+    }
+  }, [limit, visible.length])
+
   useEffect(() => {
     if (!space) return
     const seen = () => {
       if (isAppHidden()) return
       space.markRead()
-      nativeBridge?.clearMessages().catch(() => {}) // the user is looking at the chat – clear its notifications
+      nativeBridge?.clearMessages().catch(() => {})
     }
     seen()
     return onAppVisibility(h => !h && seen())
   }, [space, v])
 
-  // Deep link from a notification/toast: load enough history, scroll to the message and highlight it.
-  useFocusTarget(focus => {
-    const idx = all.findIndex(m => m.id === focus)
-    if (idx < 0) return false
-    stick.current = false
-    const needed = all.length - idx + 8
-    if (needed > limit) {
-      setLimit(needed)
-      return false // retry after the extra messages render
-    }
-    return flashEl(bodyRef.current?.querySelector(`[data-mid="${CSS.escape(focus)}"]`) ?? null)
-  }, [all.length, limit])
+  // Deep link from a notification/toast or Memory Calendar: load enough history, scroll to the message and highlight it.
+  useFocusTarget(
+    focus => {
+      const idx = all.findIndex(m => m.id === focus)
+      if (idx < 0) return false
+      stick.current = false
+      const needed = all.length - idx + 8
+      if (needed > limit) {
+        setLimit(needed)
+        return false
+      }
+      return flashEl(bodyRef.current?.querySelector(`[data-mid="${CSS.escape(focus)}"]`) ?? null)
+    },
+    [all.length, limit]
+  )
 
   useLayoutEffect(() => {
     const el = bodyRef.current
@@ -504,7 +939,9 @@ export default function Chat() {
 
   const onScroll = () => {
     const el = bodyRef.current!
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight
+    stick.current = dist < 80
+    setShowJumpBottom(dist > 240)
     if (el.scrollTop < 60 && limit < all.length) {
       const h = el.scrollHeight
       setLimit(l => l + PAGE)
@@ -514,22 +951,35 @@ export default function Chat() {
 
   const rows: React.ReactNode[] = []
   let prev: Msg | undefined
-  for (const m of visible) {
+  for (let i = 0; i < visible.length; i++) {
+    const m = visible[i]
+    const next = visible[i + 1]
     if (!prev || fmtDay(prev.ts) !== fmtDay(m.ts)) rows.push(<div key={`d${m.ts}`} className="day-sep">{fmtDay(m.ts)}</div>)
-    const gap = !prev || prev.from !== m.from || m.ts - prev.ts > 5 * 60_000
+    const isMetaRow = (x?: Msg) => x && (x.kind === 'touch' || x.kind === 'call' || x.kind === 'system')
+    const grouped = !!prev && !isMetaRow(prev) && !isMetaRow(m) && prev.from === m.from && fmtDay(prev.ts) === fmtDay(m.ts) && m.ts - prev.ts <= 5 * 60_000
+    const nextSame = !!next && !isMetaRow(next) && next.from === m.from && fmtDay(next.ts) === fmtDay(m.ts) && next.ts - m.ts <= 5 * 60_000
+    const gap = !grouped
+    const showMeta = !nextSame || m === lastMine || !!(space.reactions.get(m.id) && Object.keys(space.reactions.get(m.id)!).length)
+    const replyMsg = m.replyTo ? byId.get(m.replyTo) : undefined
     rows.push(
       <Bubble
         key={m.id}
         m={m}
         mine={m.from === space.me}
+        myId={space.me}
         gap={gap}
+        grouped={grouped}
+        showMeta={showMeta}
         reacts={space.reactions.get(m.id)}
         deleted={!!space.deleted.get(m.id)}
-        reply={m.replyTo ? byId.get(m.replyTo) : undefined}
+        reply={replyMsg}
+        replyDeleted={!!(replyMsg && space.deleted.get(replyMsg.id))}
         progress={m.mediaId ? space.transfers.get(m.mediaId) : undefined}
-        seen={m === lastMine && peerRead >= m.ts}
+        seen={m.from === space.me && peerRead >= m.ts}
         peerName={peer.name}
         onLong={setAction}
+        onReply={startReply}
+        onJump={jumpTo}
         onView={setView}
         onReact={mm => (haptic('light'), space.react(mm.id, '❤️'))}
       />
@@ -538,42 +988,76 @@ export default function Chat() {
   }
 
   const status = space.peerTyping ? 'typing…' : space.online ? 'online' : lastSeen ? `last seen ${fmtAgo(lastSeen)}` : space.conn === 'searching' ? 'connecting…' : 'offline'
+  const myActReact = action ? space.reactions.get(action.id)?.[space.me] : undefined
+  const alreadySavedSticker = !!(action?.mediaId && [...space.stickers.values()].some(s => s.mediaId === action.mediaId))
+
+  const saveActionToStickers = async () => {
+    if (!action?.mediaId) return
+    const rec = await getMedia(action.mediaId)
+    setAction(null)
+    if (!rec) return toast({title: 'Media not downloaded yet'})
+    if (action.kind === 'sticker') {
+      space.addSticker(action.mediaId, action.mime || rec.mime || 'image/webp', action.name)
+      toast({title: 'Added to your stickers'})
+    } else {
+      const {blob} = await compressSticker(rec.blob, {shape: 'rounded'})
+      const id = await space.addMedia(blob, 'sticker')
+      space.addSticker(id, blob.type || 'image/webp')
+      toast({title: 'Saved as a sticker'})
+    }
+  }
 
   return (
     <div className="chat" style={opaqueTheme && wallpaper ? {background: wallpaper} : undefined}>
       <div className="chat-head">
         <Avatar p={peer} size={40} conn={space.conn} />
         <div className="grow">
-          <h3 className="ellipsis">{peer.name}</h3>
-          <div className="tiny" style={{color: space.peerTyping || space.online ? 'var(--accent)' : 'var(--text-2)'}}>
+          <h3 className="ellipsis" style={{fontFamily: 'var(--font-display)', fontSize: 17}}>{peer.name}</h3>
+          <div className="tiny" style={{color: space.peerTyping || space.online ? 'var(--accent-fg)' : 'var(--text-2)', fontWeight: space.peerTyping || space.online ? 600 : undefined}}>
             {status}
           </div>
         </div>
-        <button className="icon-btn plain" onClick={() => space.call.start(false)} aria-label="Voice call">
-          <Phone size={20} />
+        <button type="button" className="icon-btn plain" onClick={() => space.call.start(false)} aria-label="Voice call">
+          <Phone size={19} aria-hidden="true" />
         </button>
-        <button className="icon-btn plain" onClick={() => space.call.start(true)} aria-label="Video call">
-          <Video size={22} />
+        <button type="button" className="icon-btn plain" onClick={() => space.call.start(true)} aria-label="Video call">
+          <Video size={21} aria-hidden="true" />
         </button>
       </div>
 
-      <div className="chat-body" ref={bodyRef} onScroll={onScroll}>
-        {all.length === 0 && (
-          <div className="empty" style={{margin: 'auto'}}>
-            <div className="e">{peer.emoji}</div>
-            <h3>Say hi to {peer.name}</h3>
-            <div className="small">Messages travel directly between your phones. If one of you is offline they sync the moment you both open the app.</div>
-          </div>
-        )}
-        {rows}
-        {space.peerTyping && (
-          <div className="msg them gap">
-            <div className="bubble typing">
-              <i />
-              <i />
-              <i />
+      <div className="chat-body-wrap">
+        <div className="chat-body" ref={bodyRef} onScroll={onScroll}>
+          {all.length === 0 && (
+            <div style={{margin: 'auto', paddingInline: 12}}>
+              <Empty icon={<MessageCircleHeart size={24} />} title={`Say hi to ${peer.name}`}>
+                Messages travel directly between your phones. Swipe any message to reply, or import your WhatsApp stickers from the smile tray.
+              </Empty>
             </div>
-          </div>
+          )}
+          {rows}
+          {space.peerTyping && (
+            <div className="msg them gap">
+              <div className="bubble typing">
+                <i />
+                <i />
+                <i />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {showJumpBottom && (
+          <button
+            type="button"
+            className="chat-jump-btn"
+            aria-label="Jump to latest messages"
+            onClick={() => {
+              stick.current = true
+              if (bodyRef.current) bodyRef.current.scrollTo({top: bodyRef.current.scrollHeight, behavior: 'smooth'})
+            }}
+          >
+            <ChevronDown size={20} aria-hidden="true" />
+          </button>
         )}
       </div>
 
@@ -584,28 +1068,55 @@ export default function Chat() {
         </div>
       )}
 
-      <Composer space={space} reply={reply} clearReply={() => setReply(null)} />
+      <Composer
+        space={space}
+        version={v}
+        peerName={peer.name}
+        reply={reply}
+        replyDeleted={!!(reply && space.deleted.get(reply.id))}
+        clearReply={() => setReply(null)}
+        onOpenMaker={() => setMakerOpen(true)}
+        onOpenImport={() => setImportOpen(true)}
+        taRef={taRef}
+      />
 
       <Sheet open={!!action} onClose={() => setAction(null)}>
         {action && (
           <>
-            <div className="row" style={{justifyContent: 'space-around', marginBottom: 12}}>
+            <div className="tiny muted ellipsis" style={{marginBottom: 10, paddingInline: 4}}>
+              {action.from === space.me ? 'You' : peer.name}: {summarizeMsg(action, !!space.deleted.get(action.id))}
+            </div>
+            <div className="react-bar">
               {REACTIONS.map(r => (
-                <button key={r} style={{fontSize: 30}} onClick={() => (space.react(action.id, r), setAction(null))}>
+                <button
+                  key={r}
+                  type="button"
+                  className={cx('react-pick', myActReact === r && 'on')}
+                  aria-pressed={myActReact === r}
+                  onClick={() => (space.react(action.id, r), setAction(null))}
+                >
                   {r}
                 </button>
               ))}
             </div>
-            <button className="list-row" onClick={() => (setReply(action), setAction(null))}>
-              <span className="ico"><CornerUpLeft size={18} /></span>Reply
-            </button>
-            {action.text && (
-              <button className="list-row" onClick={() => (navigator.clipboard.writeText(action.text!), setAction(null), toast({title: 'Copied'}))}>
-                <span className="ico"><Copy size={18} /></span>Copy
+            {!space.deleted.get(action.id) && (
+              <button type="button" className="list-row" onClick={() => (startReply(action), setAction(null))}>
+                <span className="ico"><CornerUpLeft size={18} /></span>Reply
+              </button>
+            )}
+            {action.kind === 'text' && action.text && !space.deleted.get(action.id) && (
+              <button type="button" className="list-row" onClick={() => (navigator.clipboard.writeText(action.text!), setAction(null), toast({title: 'Copied'}))}>
+                <span className="ico"><Copy size={18} /></span>Copy text
+              </button>
+            )}
+            {(action.kind === 'image' || action.kind === 'sticker') && action.mediaId && !space.deleted.get(action.id) && !alreadySavedSticker && (
+              <button type="button" className="list-row" onClick={saveActionToStickers}>
+                <span className="ico"><Sparkles size={18} /></span>Save to stickers
               </button>
             )}
             {action.mediaId && (
               <button
+                type="button"
                 className="list-row"
                 onClick={async () => {
                   const rec = await getMedia(action.mediaId!)
@@ -613,12 +1124,12 @@ export default function Chat() {
                   if (rec && (await saveBlob(rec.blob, rec.name ?? `onepair-${action.id}`))) toast({title: 'Saved'})
                 }}
               >
-                <span className="ico"><FileIcon size={18} /></span>Save
+                <span className="ico"><FileIcon size={18} /></span>Save to device
               </button>
             )}
             {action.from === space.me && !space.deleted.get(action.id) && (
-              <button className="list-row" style={{color: 'var(--bad)'}} onClick={() => (space.deleted.set(action.id, true), setAction(null))}>
-                <span className="ico" style={{background: 'color-mix(in oklab, var(--bad) 15%, transparent)', color: 'var(--bad)'}}>
+              <button type="button" className="list-row" style={{color: 'var(--bad)'}} onClick={() => (space.deleted.set(action.id, true), setAction(null))}>
+                <span className="ico danger">
                   <Trash2 size={18} />
                 </span>
                 Delete for both
@@ -627,6 +1138,23 @@ export default function Chat() {
           </>
         )}
       </Sheet>
+
+      <StickerMakerSheet
+        open={makerOpen}
+        onClose={() => setMakerOpen(false)}
+        onOpenImport={() => (setMakerOpen(false), setImportOpen(true))}
+        space={space}
+        onCreated={(item, sendNow) => {
+          if (sendNow) {
+            space.addMessage({kind: 'sticker', mediaId: item.mediaId, mime: item.mime, name: item.label, replyTo: reply?.id})
+            recordRecentSticker(`custom:${item.id}`)
+            setReply(null)
+            haptic('light')
+          }
+        }}
+      />
+
+      <WhatsAppImportSheet open={importOpen} onClose={() => setImportOpen(false)} />
 
       {view?.mediaId && <Viewer id={view.mediaId} mime={view.mime} onClose={() => setView(null)} />}
     </div>

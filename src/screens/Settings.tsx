@@ -1,7 +1,7 @@
 import {useEffect, useState} from 'react'
 import {Camera, Download, Fingerprint, Lock as LockIcon, Plus, RefreshCw, Trash2, Upload, Wifi} from 'lucide-react'
 import {Donate} from '../components/Donate'
-import {Avatar, EmojiPicker, Seg, Sheet, StartPagePicker, Switch, TopBar} from '../components/ui'
+import {Avatar, BrandMark, EmojiPicker, Seg, Sheet, StartPagePicker, Switch, TopBar} from '../components/ui'
 import {dailyImageUrl, GRADIENTS} from '../lib/content'
 import {exportBackup, importBackup} from '../lib/backup'
 import {identity, removePair, type Mode} from '../lib/identity'
@@ -36,9 +36,11 @@ const Profile = () => {
   return (
     <>
       <TopBar title="Profile" />
-      <div className="card col" style={{alignItems: 'center'}}>
+      <div className="card col" style={{alignItems: 'center', gap: 12}}>
         <button
+          type="button"
           style={{position: 'relative'}}
+          aria-label="Change profile photo"
           onClick={async () => {
             const [f] = await pickFiles('image/*')
             if (f) set({avatar: await avatarFromFile(f)})
@@ -46,22 +48,23 @@ const Profile = () => {
         >
           <Avatar p={profile} size={96} />
           <span className="icon-btn accent" style={{position: 'absolute', right: -4, bottom: -4, width: 34, height: 34}}>
-            <Camera size={16} />
+            <Camera size={15} aria-hidden="true" />
           </span>
         </button>
         {profile.avatar && (
-          <button className="small muted" onClick={() => set({avatar: undefined})}>
+          <button type="button" className="small muted" onClick={() => set({avatar: undefined})}>
             Remove photo
           </button>
         )}
         <input className="input" value={profile.name} maxLength={32} onChange={e => set({name: e.target.value})} placeholder="Name" />
       </div>
-      <div className="card" style={{marginTop: 14}}>
+      <div className="card tight" style={{marginTop: 14}}>
+        <span className="label" style={{marginBottom: 8}}>Avatar emoji</span>
         <EmojiPicker value={profile.emoji} onChange={emoji => set({emoji, avatar: undefined})} />
       </div>
       <div className="card" style={{marginTop: 14}}>
-        <div className="small muted">Your pairing code</div>
-        <div className="code" style={{marginTop: 8, fontSize: 22}}>{code}</div>
+        <span className="card-eyebrow">Your pairing code</span>
+        <div className="code" style={{marginTop: 10, fontSize: 21}}>{code}</div>
       </div>
     </>
   )
@@ -70,12 +73,12 @@ const Profile = () => {
 // ---------------- Appearance ----------------
 
 const THEMES: [ThemeName, string, string, string][] = [
-  ['material', 'Material', 'color-mix(in oklab, var(--accent) 12%, #fff)', 'var(--accent)'],
-  ['glass', 'Glass', 'linear-gradient(135deg,#ff7aa2,#7c5cff)', 'rgba(255,255,255,.45)'],
-  ['neumorph', 'Soft UI', '#e7e9ef', '#e7e9ef'],
-  ['amoled', 'AMOLED', '#000', '#1a1a1a'],
-  ['paper', 'Paper', '#f7f1e6', '#fffaf1'],
-  ['aurora', 'Aurora', 'linear-gradient(135deg,#00f5a0,#00d9f5,#8a2be2)', 'rgba(255,255,255,.18)']
+  ['material', 'Editorial', '#f6f2fa', '#fdfbff'],
+  ['glass', 'Frosted', 'linear-gradient(135deg,#6b3fa0,#c87da8)', 'rgba(253,251,255,.74)'],
+  ['neumorph', 'Tactile', '#ebe6f2', '#ebe6f2'],
+  ['amoled', 'Obsidian', '#000000', '#181322'],
+  ['paper', 'Journal', '#f3edf6', '#faf7fc'],
+  ['aurora', 'Atmosphere', 'linear-gradient(135deg,#0e091a,#5b2f9e,#8a47b5)', 'rgba(242,236,250,.2)']
 ]
 
 const Appearance = () => {
@@ -104,17 +107,25 @@ const Appearance = () => {
     <>
       <TopBar title="Appearance" />
       <div className="card">
-        <h3 style={{marginBottom: 12}}>Theme</h3>
+        <span className="card-eyebrow" style={{marginBottom: 12}}>Theme</span>
         <div className="theme-swatches">
           {THEMES.map(([id, label, bg, card]) => (
             <button
               key={id}
+              type="button"
               className={cx('theme-swatch', s.theme === id && 'on')}
-              onClick={() => settings.set({theme: id, ...(id === 'aurora' && s.wallpaper === 'gradient' ? {wallpaperValue: 'aurora'} : {})})}
+              aria-pressed={s.theme === id}
+              onClick={() =>
+                settings.set({
+                  theme: id,
+                  ...(id === 'aurora' && s.wallpaper === 'none' ? {wallpaper: 'gradient', wallpaperValue: 'aurora'} : {}),
+                  ...(id === 'glass' && s.wallpaper === 'none' ? {wallpaper: 'gradient', wallpaperValue: 'dusk'} : {})
+                })
+              }
             >
-              <div className="pv" style={{background: bg, boxShadow: id === 'neumorph' ? 'inset 3px 3px 6px #c6c9d2, inset -3px -3px 6px #fff' : undefined}}>
-                <i style={{top: 10, background: card, boxShadow: id === 'neumorph' ? '3px 3px 6px #c6c9d2,-3px -3px 6px #fff' : undefined, border: id === 'glass' || id === 'aurora' ? '1px solid rgba(255,255,255,.5)' : undefined}} />
-                <i style={{top: 32, right: 30, background: card, boxShadow: id === 'neumorph' ? '3px 3px 6px #c6c9d2,-3px -3px 6px #fff' : undefined}} />
+              <div className="pv" style={{background: bg, boxShadow: id === 'neumorph' ? 'inset 3px 3px 6px #cbc3d8, inset -3px -3px 6px #fcfafe' : undefined}}>
+                <i style={{top: 10, background: card, boxShadow: id === 'neumorph' ? '3px 3px 6px #cbc3d8,-3px -3px 6px #fcfafe' : undefined, border: id === 'material' || id === 'paper' ? '1px solid #d9cfe6' : id === 'glass' || id === 'aurora' ? '1px solid rgba(255,255,255,.45)' : undefined}} />
+                <i style={{top: 30, right: 26, background: id === 'material' ? 'var(--accent)' : card, boxShadow: id === 'neumorph' ? '3px 3px 6px #cbc3d8,-3px -3px 6px #fcfafe' : undefined}} />
               </div>
               {label}
             </button>
@@ -128,12 +139,12 @@ const Appearance = () => {
       </div>
 
       <div className="card" style={{marginTop: 14}}>
-        <h3 style={{marginBottom: 12}}>Accent</h3>
+        <span className="card-eyebrow" style={{marginBottom: 12}}>Accent</span>
         <div className="accent-row">
           {ACCENTS.map(a => (
-            <button key={a} className={cx('accent-dot', s.accent === a && 'on')} style={{background: a}} onClick={() => settings.set({accent: a})} aria-label={a} />
+            <button key={a} type="button" className={cx('accent-dot', s.accent === a && 'on')} style={{background: a}} onClick={() => settings.set({accent: a})} aria-label={`Accent ${a}`} aria-pressed={s.accent === a} />
           ))}
-          <label className="accent-dot" style={{background: 'conic-gradient(red,yellow,lime,cyan,blue,magenta,red)', position: 'relative', overflow: 'hidden'}}>
+          <label className="accent-dot" style={{background: 'conic-gradient(red,yellow,lime,cyan,blue,magenta,red)', position: 'relative', overflow: 'hidden'}} aria-label="Custom accent color">
             <input type="color" value={s.accent} onChange={e => settings.set({accent: e.target.value})} style={{opacity: 0, position: 'absolute', inset: 0}} />
           </label>
         </div>
@@ -142,7 +153,7 @@ const Appearance = () => {
       <div className="card" style={{marginTop: 14}}>
         <h3>Wallpaper</h3>
         <div className="tiny muted" style={{marginBottom: 12}}>
-          {transparent ? 'Shows behind the whole app.' : 'Shows behind your chat. Pick Glass or Aurora to see it everywhere.'}
+          {transparent ? 'Shows behind the whole app.' : 'Shows behind your chat. Pick Frosted or Atmosphere to see it everywhere.'}
         </div>
         <div className="wp-grid">
           <button className={cx(s.wallpaper === 'none' && 'on')} style={{background: 'var(--surface-2)', color: 'var(--text)', textShadow: 'none'}} onClick={() => settings.set({wallpaper: 'none'})}>
@@ -578,19 +589,19 @@ const General = () => {
 const About = () => (
   <>
     <TopBar title="About" />
-    <div className="card center col" style={{alignItems: 'center'}}>
-      <div className="logo">💞</div>
+    <div className="card center col" style={{alignItems: 'center', gap: 10, paddingBlock: 24}}>
+      <BrandMark size={64} />
       <h2>OnePair</h2>
-      <div className="muted small">Version {__APP_VERSION__}</div>
+      <div className="muted small mono">Version {__APP_VERSION__}</div>
     </div>
-    <div className="card" style={{marginTop: 14}}>
+    <div className="card col" style={{marginTop: 14, gap: 10}}>
       <h3>How it works</h3>
       <p className="small muted">
         OnePair has no backend. Your phones discover each other through public Nostr relays (only encrypted connection offers pass through them), then talk directly over WebRTC. All shared data is a CRDT document stored on both devices and merged automatically, so you can use the app offline and everything syncs when you both are online.
       </p>
-      <h3>Open source</h3>
-      <p className="small muted" style={{marginBottom: 0}}>
-        Built with React, Yjs, Trystero, Capacitor, Leaflet and OpenStreetMap. Daily images from Lorem Picsum.
+      <h3>Open source & design</h3>
+      <p className="small muted">
+        Built with React, Yjs, Trystero, Capacitor, Leaflet and OpenStreetMap. Redesigned with OneSet MCP tokens (Fraunces, Geist, IBM Plex Mono, and Lucide icons). Daily images from Lorem Picsum.
       </p>
     </div>
     <Donate style={{marginTop: 14}} />
@@ -599,8 +610,8 @@ const About = () => (
 
 export default function Settings({page}: {page: Sub}) {
   return (
-    <div className="screen full">
+    <main className="screen full">
       {page === 'profile' ? <Profile /> : page === 'appearance' ? <Appearance /> : page === 'security' ? <Security /> : page === 'connection' ? <Connection /> : page === 'about' ? <About /> : <General />}
-    </div>
+    </main>
   )
 }

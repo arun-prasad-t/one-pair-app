@@ -43,16 +43,16 @@ export type Settings = {
   startTab: 'home' | 'chat' | 'moments' | 'play' // page the app opens on
 }
 
-export const ACCENTS = ['#e8577e', '#ff7a59', '#f5b031', '#3fbf7f', '#1fb5c9', '#4c7dff', '#7c5cff', '#c05bd6']
+export const ACCENTS = ['#6b3fa0', '#8b46b5', '#b8427c', '#4f46a8', '#c45b33', '#b07b28', '#0f5c56', '#332b3d']
 
 export const settings = createStore<Settings>(
   {
-    theme: 'glass',
+    theme: 'material',
     scheme: 'system',
     accent: ACCENTS[0],
-    wallpaper: 'gradient',
+    wallpaper: 'none',
     wallpaperValue: 'dusk',
-    wallpaperDim: 0.25,
+    wallpaperDim: 0.2,
     wallpaperBlur: 0,
     lockMode: 'off',
     pinHash: '',
@@ -95,6 +95,12 @@ export const COMMUNITY_TURN: IceServer[] = [
 
 // Migrate the retired "biometric + PIN" mode to biometric (which always has PIN as fallback).
 if ((settings.get().lockMode as string) === 'both') settings.set({lockMode: 'bio'})
+
+// Migrate users upgrading from the previous teal default to the new Royal Plum default once.
+if (!localStorage.getItem('onepair.purpleDefaultV1')) {
+  if (settings.get().accent.toLowerCase() === '#0f5c56') settings.set({accent: ACCENTS[0]})
+  localStorage.setItem('onepair.purpleDefaultV1', '1')
+}
 
 export const iceServers = (): IceServer[] => {
   const s = settings.get()

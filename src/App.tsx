@@ -93,13 +93,19 @@ const TabBar = () => {
   useSpaceVersion(space)
   const unread = space?.unreadCount() ?? 0
   return (
-    <nav className="tabbar">
+    <nav className="tabbar" aria-label="Primary navigation">
       {TABS.map(([id, label, Icon]) => (
-        <button key={id} className={cx('tab', tab === id && 'on')} onClick={() => goTab(id)}>
+        <button
+          key={id}
+          type="button"
+          className={cx('tab', tab === id && 'on')}
+          aria-current={tab === id ? 'page' : undefined}
+          onClick={() => goTab(id)}
+        >
           <span className="pill">
-            <Icon size={22} strokeWidth={tab === id ? 2.4 : 2} />
+            <Icon size={21} strokeWidth={tab === id ? 2.3 : 1.85} aria-hidden="true" />
           </span>
-          {label}
+          <span className="tab-label">{label}</span>
           {id === 'chat' && tab !== 'chat' && unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}
         </button>
       ))}
@@ -199,10 +205,14 @@ export default function App() {
     if (s.reduceMotion) el.dataset.reduceMotion = ''
     else delete el.dataset.reduceMotion
     el.style.setProperty('--accent', s.accent)
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(document.body).backgroundColor)
-    if (isNative)
-      // The native status-bar strip is always dark (#120d14), so its icons must always be light.
-      import('@capacitor/status-bar').then(({StatusBar, Style}) => StatusBar.setStyle({style: Style.Dark}).catch(() => {}))
+    const themeColor = dark ? '#130f1a' : '#f6f2fa'
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(document.body).backgroundColor || themeColor)
+    if (isNative) {
+      import('@capacitor/status-bar').then(({StatusBar, Style}) => {
+        StatusBar.setStyle({style: dark ? Style.Dark : Style.Light}).catch(() => {})
+        StatusBar.setBackgroundColor({color: themeColor}).catch(() => {})
+      })
+    }
   }, [s.theme, s.accent, dark, s.reduceMotion])
 
   useEffect(() => {

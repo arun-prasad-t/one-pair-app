@@ -54,46 +54,46 @@ export default function CallOverlay({space}: {space: Space}) {
       <div className="info" style={{opacity: hud || !remoteHasVideo ? 1 : 0, transition: 'opacity .3s'}}>
         {!remoteHasVideo && (
           <div className={cx(s.phase !== 'active' && 'pulse')}>
-            <Avatar p={peer} size={120} />
+            <Avatar p={peer} size={118} />
           </div>
         )}
         <h1>{peer.name}</h1>
-        <div style={{opacity: 0.85}}>{label}</div>
+        <div className="call-status-pill">{label}</div>
       </div>
 
       <div className="controls" style={{opacity: hud || !remoteHasVideo ? 1 : 0, transition: 'opacity .3s'}} onClick={e => e.stopPropagation()}>
         {s.phase === 'incoming' ? (
           <>
-            <button className="cbtn end" onClick={() => space.call.decline()} aria-label="Decline">
-              <PhoneOff />
+            <button type="button" className="cbtn end" onClick={() => space.call.decline()} aria-label="Decline call">
+              <PhoneOff aria-hidden="true" />
             </button>
-            <button className="cbtn accept" onClick={() => space.call.accept()} aria-label="Accept">
-              {s.video ? <Video /> : <Phone />}
+            <button type="button" className="cbtn accept" onClick={() => space.call.accept()} aria-label="Accept call">
+              {s.video ? <Video aria-hidden="true" /> : <Phone aria-hidden="true" />}
             </button>
           </>
         ) : (
           <>
-            <button className={cx('cbtn', s.muted && 'on')} onClick={() => space.call.toggleMute()} aria-label="Mute">
-              {s.muted ? <MicOff /> : <Mic />}
+            <button type="button" className={cx('cbtn', s.muted && 'on')} onClick={() => space.call.toggleMute()} aria-label={s.muted ? 'Unmute' : 'Mute'}>
+              {s.muted ? <MicOff aria-hidden="true" /> : <Mic aria-hidden="true" />}
             </button>
             {s.local?.getVideoTracks().length ? (
               <>
-                <button className={cx('cbtn', s.camOff && 'on')} onClick={() => space.call.toggleCamera()} aria-label="Camera">
-                  {s.camOff ? <VideoOff /> : <Video />}
+                <button type="button" className={cx('cbtn', s.camOff && 'on')} onClick={() => space.call.toggleCamera()} aria-label={s.camOff ? 'Turn camera on' : 'Turn camera off'}>
+                  {s.camOff ? <VideoOff aria-hidden="true" /> : <Video aria-hidden="true" />}
                 </button>
-                <button className="cbtn" onClick={() => space.call.flipCamera()} aria-label="Flip camera">
-                  <SwitchCamera />
+                <button type="button" className="cbtn" onClick={() => space.call.flipCamera()} aria-label="Flip camera">
+                  <SwitchCamera aria-hidden="true" />
                 </button>
               </>
             ) : (
               s.phase === 'active' && (
-                <button className="cbtn" onClick={() => space.call.enableVideo()} aria-label="Turn on video">
-                  <Video />
+                <button type="button" className="cbtn" onClick={() => space.call.enableVideo()} aria-label="Turn on video">
+                  <Video aria-hidden="true" />
                 </button>
               )
             )}
-            <button className="cbtn end" onClick={() => space.call.hangup()} aria-label="End call">
-              <PhoneOff />
+            <button type="button" className="cbtn end" onClick={() => space.call.hangup()} aria-label="End call">
+              <PhoneOff aria-hidden="true" />
             </button>
           </>
         )}

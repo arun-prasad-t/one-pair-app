@@ -1,5 +1,5 @@
 import {useMemo, useState} from 'react'
-import {ExternalLink, Play} from 'lucide-react'
+import {ExternalLink, Link2, Images, Play} from 'lucide-react'
 import {Empty, MediaImg, TopBar, Viewer} from '../components/ui'
 import {useActiveSpace, useSpaceVersion} from '../lib/spaces'
 import type {Msg} from '../lib/types'
@@ -28,12 +28,14 @@ export default function Gallery({page}: {page: 'gallery' | 'links'}) {
   if (page === 'links') {
     const filtered = links.filter(l => !q || l.url.toLowerCase().includes(q.toLowerCase()) || l.m.text?.toLowerCase().includes(q.toLowerCase()))
     return (
-      <div className="screen full">
+      <main className="screen full">
         <TopBar title="Links" sub={`${links.length} shared`} />
-        <input className="input" placeholder="Search links" value={q} onChange={e => setQ(e.target.value)} />
-        <div className="card" style={{marginTop: 14, paddingTop: 4, paddingBottom: 4}}>
+        <input className="input" type="search" placeholder="Search links" value={q} onChange={e => setQ(e.target.value)} />
+        <div className="card flush" style={{marginTop: 14}}>
           {filtered.length === 0 ? (
-            <Empty emoji="🔗" title="No links yet">Links you send in chat are collected here.</Empty>
+            <Empty icon={<Link2 size={22} />} title="No links yet">
+              Links you send in chat are collected here automatically.
+            </Empty>
           ) : (
             filtered.map(({url, m}, i) => {
               let host = url
@@ -44,39 +46,41 @@ export default function Gallery({page}: {page: 'gallery' | 'links'}) {
               }
               return (
                 <a key={i} className="list-row" href={url} target="_blank" rel="noopener noreferrer" style={{color: 'inherit', textDecoration: 'none'}}>
-                  <span className="ico" style={{fontWeight: 800}}>{host[0]?.toUpperCase()}</span>
+                  <span className="ico" style={{fontWeight: 700}} aria-hidden="true">{host[0]?.toUpperCase()}</span>
                   <div className="grow" style={{minWidth: 0}}>
                     <div className="ellipsis" style={{fontWeight: 600}}>{host}</div>
                     <div className="tiny muted ellipsis">
                       {m.from === space.me ? 'You' : space.peerProfile().name} · {fmtDay(m.ts)}
                     </div>
                   </div>
-                  <ExternalLink size={16} className="muted" />
+                  <ExternalLink size={16} className="muted" aria-hidden="true" />
                 </a>
               )
             })
           )}
         </div>
-      </div>
+      </main>
     )
   }
 
   return (
-    <div className="screen full">
+    <main className="screen full">
       <TopBar title="Shared gallery" sub={`${media.length} photos & videos`} />
       {media.length === 0 ? (
         <div className="card">
-          <Empty emoji="🖼️" title="No photos yet">Photos and videos you share in chat appear here.</Empty>
+          <Empty icon={<Images size={22} />} title="No photos yet">
+            Photos and videos you share in chat appear here.
+          </Empty>
         </div>
       ) : (
         <div className="gallery">
           {media.map(m => (
-            <button key={m.id} className="cell" onClick={() => setView(m)}>
+            <button key={m.id} type="button" className="cell" onClick={() => setView(m)} aria-label={m.kind === 'video' ? 'Play video' : 'View photo'}>
               {m.kind === 'image' ? (
                 <MediaImg id={m.mediaId!} />
               ) : (
                 <div style={{width: '100%', height: '100%', display: 'grid', placeItems: 'center', background: 'var(--surface-2)'}}>
-                  <Play />
+                  <Play size={22} aria-hidden="true" />
                 </div>
               )}
             </button>
@@ -84,6 +88,6 @@ export default function Gallery({page}: {page: 'gallery' | 'links'}) {
         </div>
       )}
       {view?.mediaId && <Viewer id={view.mediaId} mime={view.mime} onClose={() => setView(null)} />}
-    </div>
+    </main>
   )
 }

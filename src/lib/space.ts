@@ -8,6 +8,7 @@ import {getMedia, hasMedia, putMedia} from './idb'
 import {fromB64, todayKey, toHex, uid} from './util'
 import {CallController} from './call'
 import type {
+  CustomSticker,
   DailyEntry,
   DailyPhoto,
   ListItem,
@@ -50,6 +51,7 @@ export class Space {
   readonly moodLog = this.doc.getArray<Mood & {by: string}>('moodLog')
   readonly daily = this.doc.getMap<DailyEntry>('daily')
   readonly photos = this.doc.getMap<DailyPhoto>('photos')
+  readonly stickers = this.doc.getMap<CustomSticker>('stickers')
   readonly games = this.doc.getMap<unknown>('games')
   readonly doodle = this.doc.getArray<Stroke>('doodle')
   readonly locations = this.doc.getMap<Loc>('locations')
@@ -305,11 +307,17 @@ export class Space {
     return id
   }
 
+  /** Streams an already-stored local blob (e.g. an imported WhatsApp sticker) to the peer when online. */
+  shareMedia(id: string) {
+    this.pushMedia(id).catch(() => {})
+  }
+
   private collectMediaIds() {
     const ids = new Set<string>()
     for (const m of this.messages) if (m.mediaId && !this.deleted.get(m.id)) ids.add(m.mediaId)
     for (const d of this.days.values()) if (d.mediaId) ids.add(d.mediaId)
     for (const p of this.photos.values()) ids.add(p.mediaId)
+    for (const s of this.stickers.values()) ids.add(s.mediaId)
     const wp = this.meta.get('wallpaper')
     if (typeof wp === 'string' && wp) ids.add(wp)
     return ids
@@ -343,6 +351,17 @@ export class Space {
     const msg: Msg = {id: uid(), from: this.me, ts: Date.now(), ...m}
     this.messages.push([msg])
     return msg
+  }
+
+  addSticker(mediaId: string, mime: string, label?: string) {
+    const id = uid()
+    const item: CustomSticker = {id, mediaId, mime, label: label?.trim() || undefined, by: this.me, ts: Date.now()}
+    this.stickers.set(id, item)
+    return item
+  }
+
+  removeSticker(id: string) {
+    this.stickers.delete(id)
   }
 
   markRead() {

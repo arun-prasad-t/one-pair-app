@@ -1,5 +1,5 @@
 import {useMemo, useState} from 'react'
-import {PenLine} from 'lucide-react'
+import {Clock, Heart, Lock, Mail, MailOpen, PenLine, Sparkles} from 'lucide-react'
 import {burst} from '../components/Fx'
 import {Empty, Seg, Sheet, TopBar, useFocusTarget} from '../components/ui'
 import {OPEN_WHEN} from '../lib/content'
@@ -17,9 +17,21 @@ const Composer = ({onSave, onClose}: {onSave: (n: Omit<Note, 'id' | 'from' | 'ts
   return (
     <Sheet open onClose={onClose} title="Write something">
       <div className="col" style={{gap: 12}}>
-        <Seg value={kind} onChange={setKind} options={[['jar', '🫙 Jar note'], ['openwhen', '💌 Open when'], ['capsule', '⏳ Capsule']]} />
-        <p className="tiny muted" style={{margin: 0}}>
-          {kind === 'jar' ? 'A little note for the jar – they can draw one any time.' : kind === 'openwhen' ? 'A letter they open in a specific moment.' : 'Sealed until a date you choose.'}
+        <Seg
+          value={kind}
+          onChange={setKind}
+          options={[
+            ['jar', <><Heart size={14} aria-hidden="true" /> Jar note</>],
+            ['openwhen', <><Mail size={14} aria-hidden="true" /> Open when</>],
+            ['capsule', <><Clock size={14} aria-hidden="true" /> Capsule</>]
+          ]}
+        />
+        <p className="tiny muted">
+          {kind === 'jar'
+            ? 'A little note for the jar — they can draw one any time.'
+            : kind === 'openwhen'
+              ? 'A letter they open in a specific moment.'
+              : 'Sealed until a date you choose.'}
         </p>
         {kind === 'openwhen' && (
           <select className="select" value={title} onChange={e => setTitle(e.target.value)}>
@@ -28,16 +40,19 @@ const Composer = ({onSave, onClose}: {onSave: (n: Omit<Note, 'id' | 'from' | 'ts
             ))}
           </select>
         )}
-        {kind === 'capsule' && <input className="input" type="date" min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)} value={date} onChange={e => setDate(e.target.value)} />}
+        {kind === 'capsule' && (
+          <input className="input" type="date" min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)} value={date} onChange={e => setDate(e.target.value)} />
+        )}
         <textarea className="textarea" style={{minHeight: 160}} placeholder="Dear…" value={text} onChange={e => setText(e.target.value)} maxLength={4000} />
         <button
+          type="button"
           className="btn block"
           disabled={!text.trim() || (kind === 'capsule' && !date)}
           onClick={() => {
             onSave({
               kind,
               text: text.trim(),
-              title: kind === 'openwhen' ? title : kind === 'capsule' ? `Time capsule` : undefined,
+              title: kind === 'openwhen' ? title : kind === 'capsule' ? 'Time capsule' : undefined,
               revealAt: kind === 'capsule' ? new Date(date + 'T09:00').getTime() : undefined
             })
             onClose()
@@ -95,76 +110,95 @@ export default function Notes() {
     if (pick) open(pick)
   }
 
+  const unreadJar = data.jar.filter(n => !n.opened).length
+
   return (
-    <div className="screen full">
+    <main className="screen full">
       <TopBar
         title="Letters & love jar"
         right={
-          <button className="icon-btn accent" onClick={() => setWriting(true)} aria-label="Write">
-            <PenLine size={18} />
+          <button type="button" className="icon-btn accent" onClick={() => setWriting(true)} aria-label="Write a note or letter">
+            <PenLine size={17} aria-hidden="true" />
           </button>
         }
       />
 
-      <button className="card tap center" style={{width: '100%'}} onClick={drawJar} disabled={!data.jar.length}>
-        <div style={{fontSize: 56}}>🫙</div>
-        <h3>{data.jar.length ? `${data.jar.filter(n => !n.opened).length} new notes in the jar` : 'The jar is empty'}</h3>
-        <div className="small muted">{data.jar.length ? 'Tap to draw one' : `Ask ${peer.name} to fill it up`}</div>
+      <button type="button" className="card tap play-hero" style={{flexDirection: 'column', textAlign: 'center', padding: 24, gap: 10}} onClick={drawJar} disabled={!data.jar.length}>
+        <span className="hero-ico" style={{width: 58, height: 58, borderRadius: '50%'}} aria-hidden="true">
+          <Sparkles size={26} />
+        </span>
+        <h2 style={{fontSize: 21}}>
+          {data.jar.length ? `${unreadJar} new ${unreadJar === 1 ? 'note' : 'notes'} in the jar` : 'The jar is empty'}
+        </h2>
+        <div className="small muted">
+          {data.jar.length ? 'Tap to draw a random note' : `Ask ${peer.name} to leave a little note`}
+        </div>
       </button>
 
-      <div className="section">
+      <section className="section">
         <div className="section-title">
           <h3>Letters for you</h3>
         </div>
         {data.letters.length === 0 ? (
           <div className="card">
-            <Empty emoji="💌" title="No letters yet" />
+            <Empty icon={<Mail size={22} />} title="No letters yet">
+              Write an open-when letter or seal a time capsule for a future date.
+            </Empty>
           </div>
         ) : (
           <div className="grid2">
             {data.letters.map(n => {
               const sealed = !!n.revealAt && n.revealAt > Date.now()
               return (
-                <button key={n.id} className="envelope tap" onClick={() => open(n)} style={{opacity: sealed ? 0.6 : 1}}>
-                  <span className="e">{sealed ? '🔒' : n.opened ? '📖' : '💌'}</span>
-                  {n.title}
+                <button key={n.id} type="button" className="envelope tap" onClick={() => open(n)} style={{opacity: sealed ? 0.65 : 1}}>
+                  <span className="env-ico" aria-hidden="true">
+                    {sealed ? <Lock size={18} /> : n.opened ? <MailOpen size={18} /> : <Mail size={18} />}
+                  </span>
+                  <span>{n.title}</span>
                   {sealed && <span className="tiny muted">Opens {new Date(n.revealAt!).toLocaleDateString()}</span>}
                 </button>
               )
             })}
           </div>
         )}
-      </div>
+      </section>
 
       {data.sent.length > 0 && (
-        <div className="section">
+        <section className="section">
           <div className="section-title">
             <h3>You sent</h3>
           </div>
-          <div className="card" style={{paddingTop: 4, paddingBottom: 4}}>
+          <div className="card flush">
             {data.sent.map(n => (
               <div key={n.id} className="list-row">
-                <span style={{fontSize: 22}}>{n.kind === 'jar' ? '🫙' : n.kind === 'openwhen' ? '💌' : '⏳'}</span>
+                <span className="ico" aria-hidden="true">
+                  {n.kind === 'jar' ? <Heart size={16} /> : n.kind === 'openwhen' ? <Mail size={16} /> : <Clock size={16} />}
+                </span>
                 <div className="grow">
-                  <div className="ellipsis">{n.title ?? n.text}</div>
+                  <div className="ellipsis" style={{fontWeight: 550}}>{n.title ?? n.text}</div>
                   <div className="tiny muted">
-                    {fmtDay(n.ts)} · {n.opened ? 'opened' : 'not opened yet'}
+                    {fmtDay(n.ts)} · {n.opened ? 'opened' : 'sealed'}
                   </div>
                 </div>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {writing && <Composer onClose={() => setWriting(false)} onSave={n => {
+      {writing && (
+        <Composer
+          onClose={() => setWriting(false)}
+          onSave={n => {
             const id = uid()
             space.notes.set(id, {...n, id, from: space.me, ts: Date.now()})
-          }} />}
+          }}
+        />
+      )}
       <Sheet open={!!reading} onClose={() => setReading(null)} title={reading?.title ?? `From ${peer.name}`}>
         {reading && <div className="letter">{reading.text}</div>}
-        <div className="tiny muted" style={{marginTop: 16}}>— {peer.name}, {reading && fmtDay(reading.ts)}</div>
+        <div className="tiny muted" style={{marginTop: 18}}>— {peer.name}, {reading && fmtDay(reading.ts)}</div>
       </Sheet>
-    </div>
+    </main>
   )
 }

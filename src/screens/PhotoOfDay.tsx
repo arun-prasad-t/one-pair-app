@@ -1,5 +1,5 @@
 import {useMemo, useState} from 'react'
-import {Camera, Image as ImageIcon} from 'lucide-react'
+import {Camera, Image as ImageIcon, Lock} from 'lucide-react'
 import {MediaImg, TopBar, Viewer} from '../components/ui'
 import {compressImage, pickFiles} from '../lib/media'
 import {useActiveSpace, useSpaceVersion} from '../lib/spaces'
@@ -38,42 +38,58 @@ export default function PhotoOfDay() {
   }
 
   return (
-    <div className="screen full">
+    <main className="screen full">
       <TopBar title="Photo of the day" sub="One moment each, every day" />
       <div className="grid2">
         <div className="card tight col" style={{gap: 8}}>
-          <span className="small muted">You</span>
+          <span className="card-eyebrow">You</span>
           {mine ? (
-            <MediaImg id={mine.mediaId} style={{aspectRatio: '3/4', objectFit: 'cover', borderRadius: 14, width: '100%'}} onClick={() => setView(mine.mediaId)} />
+            <div className="photo-frame">
+              <MediaImg id={mine.mediaId} style={{width: '100%', height: '100%', objectFit: 'cover'}} onClick={() => setView(mine.mediaId)} />
+            </div>
           ) : (
-            <div className="col" style={{aspectRatio: '3/4', justifyContent: 'center', gap: 8}}>
-              <input className="input" placeholder="Caption" value={caption} onChange={e => setCaption(e.target.value)} maxLength={60} />
-              <button className="btn sm" onClick={() => share(true)}>
-                <Camera size={16} /> Snap
+            <div className="photo-frame col" style={{justifyContent: 'center', gap: 8, padding: 10}}>
+              <input className="input" style={{minHeight: 40, padding: '8px 10px', fontSize: 13}} placeholder="Caption" value={caption} onChange={e => setCaption(e.target.value)} maxLength={60} />
+              <button type="button" className="btn sm block" onClick={() => share(true)}>
+                <Camera size={15} aria-hidden="true" /> Snap
               </button>
-              <button className="btn sm ghost" onClick={() => share(false)}>
-                <ImageIcon size={16} /> Pick
+              <button type="button" className="btn sm ghost block" onClick={() => share(false)}>
+                <ImageIcon size={15} aria-hidden="true" /> Pick
               </button>
             </div>
           )}
           {mine?.caption && <div className="tiny">{mine.caption}</div>}
         </div>
+
         <div className="card tight col" style={{gap: 8}}>
-          <span className="small muted">{peer.name}</span>
-          {theirs ? (
-            <MediaImg id={theirs.mediaId} style={{aspectRatio: '3/4', objectFit: 'cover', borderRadius: 14, width: '100%', filter: mine ? undefined : 'blur(18px)'}} onClick={() => mine && setView(theirs.mediaId)} />
-          ) : (
-            <div className="muted small center" style={{aspectRatio: '3/4', display: 'grid', placeItems: 'center'}}>
-              Not yet today
-            </div>
-          )}
-          {theirs && !mine && <div className="tiny muted">Share yours to unblur</div>}
+          <span className="card-eyebrow ellipsis">{peer.name}</span>
+          <div className="photo-frame">
+            {theirs ? (
+              <>
+                <MediaImg
+                  id={theirs.mediaId}
+                  style={{width: '100%', height: '100%', objectFit: 'cover', filter: mine ? undefined : 'blur(18px)'}}
+                  onClick={() => mine && setView(theirs.mediaId)}
+                />
+                {!mine && (
+                  <div className="photo-overlay">
+                    <Lock size={20} aria-hidden="true" />
+                    <span>Share yours to unblur</span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="muted small center" style={{height: '100%', display: 'grid', placeItems: 'center', padding: 12}}>
+                Not yet today
+              </div>
+            )}
+          </div>
           {theirs?.caption && mine && <div className="tiny">{theirs.caption}</div>}
         </div>
       </div>
 
       {data.filter(([d]) => d !== today).length > 0 && (
-        <div className="section">
+        <section className="section">
           <div className="section-title">
             <h3>Your diary</h3>
           </div>
@@ -87,17 +103,17 @@ export default function PhotoOfDay() {
                 <div className="grid2">
                   {[space.me, space.peer].map(d =>
                     devs[d] ? (
-                      <MediaImg key={d} id={devs[d]} style={{aspectRatio: '1', objectFit: 'cover', borderRadius: 14, width: '100%'}} onClick={() => setView(devs[d])} />
+                      <MediaImg key={d} id={devs[d]} style={{aspectRatio: '1', objectFit: 'cover', borderRadius: 14, width: '100%', border: '1px solid var(--border)'}} onClick={() => setView(devs[d])} />
                     ) : (
-                      <div key={d} style={{aspectRatio: '1', borderRadius: 14, background: 'var(--surface-2)'}} />
+                      <div key={d} style={{aspectRatio: '1', borderRadius: 14, background: 'var(--surface-2)', border: '1px solid var(--border)'}} />
                     )
                   )}
                 </div>
               </div>
             ))}
-        </div>
+        </section>
       )}
       {view && <Viewer id={view} onClose={() => setView(null)} />}
-    </div>
+    </main>
   )
 }

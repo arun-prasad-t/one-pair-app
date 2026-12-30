@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react'
 import {Delete, Fingerprint} from 'lucide-react'
-import {Avatar} from '../components/ui'
+import {Avatar, BrandMark} from '../components/ui'
 import {identity} from '../lib/identity'
 import {haptic} from '../lib/platform'
 import {biometricPrompt, checkPin, lockState, unlock} from '../lib/security'
@@ -26,7 +26,7 @@ export default function Lock() {
     if (mode !== 'bio') return
     setHint('')
     if (await biometricPrompt()) unlock()
-    else setHint('Biometric not recognised – use your PIN')
+    else setHint('Biometric not recognised — use your PIN')
   }
 
   // Prompt automatically exactly once per lock (not on every re-render or resume).
@@ -61,28 +61,38 @@ export default function Lock() {
 
   return (
     <div className="lock">
-      <Avatar p={profile} size={72} />
-      <div className="center">
+      <BrandMark size={38} />
+      <Avatar p={profile} size={74} />
+      <div className="center col" style={{gap: 4}}>
         <h2>Welcome back{profile.name ? `, ${profile.name}` : ''}</h2>
-        <p className="muted small">{wait > 0 ? `Too many attempts. Try again in ${wait}s` : hint || (mode === 'bio' ? 'Use your fingerprint or face, or enter your PIN' : 'Enter your PIN')}</p>
+        <p className="muted small">
+          {wait > 0
+            ? `Too many attempts. Try again in ${wait}s`
+            : hint || (mode === 'bio' ? 'Use your fingerprint or face, or enter your PIN' : 'Enter your PIN')}
+        </p>
       </div>
-      <div className={cx('pin-dots', shake && 'shake')}>
+      <div className={cx('pin-dots', shake && 'shake')} aria-label={`${pin.length} of ${pinLen} digits entered`}>
         {Array.from({length: pinLen}, (_, i) => (
           <i key={i} className={cx(i < pin.length && 'on')} />
         ))}
       </div>
       <div className="keypad">
         {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => (
-          <button key={d} onClick={() => press(d)}>
+          <button key={d} type="button" onClick={() => press(d)}>
             {d}
           </button>
         ))}
-        <button onClick={tryBio} aria-label="Use biometrics" style={{visibility: mode === 'bio' ? 'visible' : 'hidden'}}>
-          <Fingerprint size={28} />
+        <button
+          type="button"
+          onClick={tryBio}
+          aria-label="Use biometrics"
+          style={{visibility: mode === 'bio' ? 'visible' : 'hidden'}}
+        >
+          <Fingerprint size={26} aria-hidden="true" />
         </button>
-        <button onClick={() => press('0')}>0</button>
-        <button onClick={() => setPin(p => p.slice(0, -1))} aria-label="Delete">
-          <Delete size={24} />
+        <button type="button" onClick={() => press('0')}>0</button>
+        <button type="button" onClick={() => setPin(p => p.slice(0, -1))} aria-label="Delete digit">
+          <Delete size={22} aria-hidden="true" />
         </button>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import {Copy, Heart} from 'lucide-react'
+import {Coffee, Copy, Heart} from 'lucide-react'
 import {toast} from '../lib/notify'
 
 const PAYPAL = 'ssuvamm@gmail.com'
@@ -12,23 +12,28 @@ const copy = (text: string) => navigator.clipboard.writeText(text).then(() => to
 
 const Method = ({title, id, label, href, cta}: {title: string; id: string; label: string; href: string; cta: string}) => (
   <div className="list-row">
-    <div className="grow">
+    <div className="grow" style={{minWidth: 0}}>
       <div style={{fontWeight: 600}}>{title}</div>
-      <div className="tiny muted">{id}</div>
+      <div className="tiny muted ellipsis mono">{id}</div>
     </div>
-    <button className="btn ghost sm" aria-label={`Copy ${label}`} onClick={() => copy(id)}>
-      <Copy size={16} />
+    <button type="button" className="icon-btn" style={{width: 38, height: 38}} aria-label={`Copy ${label}`} onClick={() => copy(id)}>
+      <Copy size={15} aria-hidden="true" />
     </button>
     <a className="btn sm" href={href} target="_blank" rel="noopener noreferrer">
-      <Heart size={16} /> {cta}
+      <Heart size={14} aria-hidden="true" /> {cta}
     </a>
   </div>
 )
 
 export const Donate = ({style}: {style?: React.CSSProperties}) => (
   <div className="card" style={style}>
-    <h3>Support OnePair</h3>
-    <p className="tiny muted">OnePair is free, ad-free and open source. If it makes your days a little warmer, you can buy the developer a coffee ☕</p>
+    <div className="row" style={{marginBottom: 6}}>
+      <Coffee size={17} className="accent-text" aria-hidden="true" />
+      <h3>Support OnePair</h3>
+    </div>
+    <p className="tiny muted" style={{marginBottom: 8}}>
+      OnePair is free, ad-free and open source. If it makes your days a little warmer, you can buy the developer a coffee.
+    </p>
     <Method title="PayPal" id={PAYPAL} label="PayPal email" href={PAYPAL_URL} cta="Pay" />
     <Method title="UPI (India)" id={UPI} label="UPI ID" href={UPI_URL} cta="Pay" />
   </div>

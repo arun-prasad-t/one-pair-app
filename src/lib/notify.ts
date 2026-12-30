@@ -60,7 +60,7 @@ export const notifyNow = async (title: string, body: string, route?: Route) => {
         /* fall back to the plugin below */
       }
       const {LocalNotifications} = await import('@capacitor/local-notifications')
-      await LocalNotifications.schedule({notifications: [{id: nid++ % 900, title, body, channelId: 'messages', smallIcon: 'ic_stat_heart', iconColor: '#E8577E', group: 'onepair-messages', extra: {route: routeJson}}]})
+      await LocalNotifications.schedule({notifications: [{id: nid++ % 900, title, body, channelId: 'messages', smallIcon: 'ic_stat_heart', iconColor: '#6B3FA0', group: 'onepair-messages', extra: {route: routeJson}}]})
     } else if ('Notification' in window && Notification.permission === 'granted') {
       const n = new Notification(title, {body, icon: 'icon.svg', tag: route?.focus ?? 'onepair'})
       n.onclick = () => {
@@ -90,7 +90,7 @@ export const scheduleNotifications = async (items: {at: Date; title: string; bod
         schedule: {at: n.at, allowWhileIdle: true},
         channelId: 'nudges',
         smallIcon: 'ic_stat_heart',
-        iconColor: '#E8577E',
+        iconColor: '#6B3FA0',
         extra: {route: n.route ? JSON.stringify(n.route) : undefined}
       }))
     })

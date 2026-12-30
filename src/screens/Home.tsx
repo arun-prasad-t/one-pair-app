@@ -1,5 +1,24 @@
 import {useEffect, useMemo, useState} from 'react'
-import {BatteryCharging, BatteryMedium, ChevronRight, Clock, MapPin, Phone, Plus, Settings2, Video, X} from 'lucide-react'
+import {
+  BatteryCharging,
+  BatteryMedium,
+  CalendarDays,
+  Camera,
+  Check,
+  ChevronRight,
+  Circle,
+  Clock,
+  Heart,
+  Lock,
+  MapPin,
+  MessageSquareQuote,
+  Phone,
+  Plus,
+  Settings2,
+  Sparkles,
+  Video,
+  X
+} from 'lucide-react'
 import {burst} from '../components/Fx'
 import {Avatar, flashEl, MediaImg, Sheet, useFocusTarget} from '../components/ui'
 import {dailyImageUrl, dailyQuestions, MOODS, STATUSES, TOUCHES, touchesFor} from '../lib/content'
@@ -14,6 +33,16 @@ import {settings} from '../lib/settings'
 import type {Space} from '../lib/space'
 import {getSpace, useActiveSpace, useSpaceIds, useSpaceVersion} from '../lib/spaces'
 import {cx, fmtAgo, haversineKm, pickForDay, todayKey} from '../lib/util'
+
+const TOUCH_SHORT: Record<string, string> = {
+  heart: 'Heart',
+  hug: 'Hug',
+  kiss: 'Kiss',
+  poke: 'Poke',
+  highfive: 'High 5',
+  miss: 'Miss',
+  hi: 'Hi'
+}
 
 const greeting = () => {
   const h = new Date().getHours()
@@ -35,15 +64,17 @@ const Switcher = ({space}: {space: Space}) => {
   if (ids.length < 2) return null
   return (
     <>
-      <button className="chip" onClick={() => setOpen(true)}>
-        {space.peerProfile().emoji} {space.peerProfile().name} <ChevronRight size={14} />
+      <button type="button" className="chip" onClick={() => setOpen(true)}>
+        <span>{space.peerProfile().emoji}</span>
+        <span className="ellipsis" style={{maxWidth: 96}}>{space.peerProfile().name}</span>
+        <ChevronRight size={14} aria-hidden="true" />
       </button>
       <Sheet open={open} onClose={() => setOpen(false)} title="Your pairs">
         {ids.map(id => {
           const s = getSpace(id)
           if (!s) return null
           return (
-            <button key={id} className="list-row" onClick={() => (settings.set({activePairId: id}), setOpen(false))}>
+            <button key={id} type="button" className="list-row" onClick={() => (settings.set({activePairId: id}), setOpen(false))}>
               <Avatar p={s.peerProfile()} size={40} conn={s.conn} />
               <div className="grow">
                 <h3>{s.peerProfile().name}</h3>
@@ -53,8 +84,8 @@ const Switcher = ({space}: {space: Space}) => {
             </button>
           )
         })}
-        <button className="btn ghost block" style={{marginTop: 12}} onClick={() => (setOpen(false), push('pair'))}>
-          <Plus size={18} /> Add another pair
+        <button type="button" className="btn ghost block" style={{marginTop: 12}} onClick={() => (setOpen(false), push('pair'))}>
+          <Plus size={17} aria-hidden="true" /> Add another pair
         </button>
       </Sheet>
     </>
@@ -70,8 +101,8 @@ const MoodSheet = ({space, open, onClose}: {space: Space; open: boolean; onClose
     <Sheet open={open} onClose={onClose} title="How are you feeling?">
       <div className="mood-grid">
         {MOODS.map(m => (
-          <button key={m.label} className={cx(pick === m.label && 'on')} onClick={() => setPick(m.label)}>
-            <span>{m.emoji}</span>
+          <button key={m.label} type="button" className={cx(pick === m.label && 'on')} aria-pressed={pick === m.label} onClick={() => setPick(m.label)}>
+            <span aria-hidden="true">{m.emoji}</span>
             <span>{m.label}</span>
           </button>
         ))}
@@ -82,12 +113,13 @@ const MoodSheet = ({space, open, onClose}: {space: Space; open: boolean; onClose
       </div>
       <div className="chips wrap" style={{flexWrap: 'wrap'}}>
         {STATUSES.map(s => (
-          <button key={s} className={cx('chip', status === s && 'on')} onClick={() => space.meta.set(`status:${space.me}`, status === s ? '' : s)}>
+          <button key={s} type="button" className={cx('chip', status === s && 'on')} aria-pressed={status === s} onClick={() => space.meta.set(`status:${space.me}`, status === s ? '' : s)}>
             {s}
           </button>
         ))}
       </div>
       <button
+        type="button"
         className="btn block"
         style={{marginTop: 18}}
         disabled={!pick}
@@ -115,16 +147,18 @@ const ReachabilityCard = () => {
   if (!show) return null
   return (
     <div className="card nudge" style={{marginTop: 14}}>
-      <div className="em">📞</div>
+      <div className="em" aria-hidden="true">
+        <Phone size={18} className="accent-text" />
+      </div>
       <div className="grow">
         <h3>Don't miss calls</h3>
         <div className="small muted">Let OnePair run unrestricted so calls ring even when your screen is off.</div>
       </div>
       <div className="col" style={{gap: 4, alignItems: 'flex-end'}}>
-        <button className="btn sm" onClick={() => nativeBridge!.requestBatteryExemption()}>
+        <button type="button" className="btn sm" onClick={() => nativeBridge!.requestBatteryExemption()}>
           Allow
         </button>
-        <button className="tiny muted" onClick={() => (localStorage.setItem('onepair.reachDismissed', '1'), setShow(false))}>
+        <button type="button" className="tiny muted" onClick={() => (localStorage.setItem('onepair.reachDismissed', '1'), setShow(false))}>
           Not now
         </button>
       </div>
@@ -134,16 +168,16 @@ const ReachabilityCard = () => {
 
 const NudgeCard = ({n, onAction}: {n: Nudge; onAction: (n: Nudge) => void}) => (
   <div className="card nudge">
-    <div className="em">{n.emoji}</div>
+    <div className="em" aria-hidden="true">{n.emoji}</div>
     <div className="grow">
       <h3>{n.title}</h3>
       <div className="small muted">{n.body}</div>
     </div>
     <div className="col" style={{gap: 4, alignItems: 'flex-end'}}>
-      <button className="btn sm" onClick={() => onAction(n)}>
+      <button type="button" className="btn sm" onClick={() => onAction(n)}>
         {n.cta}
       </button>
-      <button className="tiny muted" onClick={() => snoozeNudge(n.id)}>
+      <button type="button" className="tiny muted" onClick={() => snoozeNudge(n.id)}>
         Not now
       </button>
     </div>
@@ -190,6 +224,8 @@ export default function Home() {
   const {mode, peer} = data
   const pp = space.peerPresence
   const peerTime = peerLocalTime(pp.tz)
+  const iAnswered = !!data.daily?.answers[space.me]
+  const theyAnswered = !!data.daily?.answers[space.peer]
 
   const sendTouch = (kind: string) => {
     haptic('medium')
@@ -198,207 +234,259 @@ export default function Home() {
   }
 
   const onNudge = (n: Nudge) => {
-    // Quick actions happen right here; everything else deep-links (and highlights) like a notification would.
     if (n.action === 'touch') return sendTouch(mode === 'couple' ? 'hug' : 'hi')
     if (n.action === 'mood') return setMoodOpen(true)
     openRoute(nudgeRoute(n, space.pair.id))
   }
 
   return (
-    <div className="screen">
-      <div className="topbar">
+    <main className="screen">
+      <header className="topbar">
         <div className="title">
-          <div className="muted small">{greeting()},</div>
-          <h1 className="ellipsis">{me.name}</h1>
+          <div className="topbar-eyebrow">{greeting()},</div>
+          <h1 className="ellipsis">{me.name || 'Friend'}</h1>
         </div>
         <Switcher space={space} />
-        <button className="icon-btn" onClick={() => push('settings')} aria-label="Settings">
-          <Settings2 size={20} />
+        <button type="button" className="icon-btn" onClick={() => openRoute({tab: 'moments', focus: 'calendar'})} aria-label="Memory calendar">
+          <CalendarDays size={19} aria-hidden="true" />
         </button>
-      </div>
+        <button type="button" className="icon-btn" onClick={() => push('settings')} aria-label="Settings">
+          <Settings2 size={19} aria-hidden="true" />
+        </button>
+      </header>
 
-      {/* Hero: together counter + live status */}
-      <div className="hero">
+      {/* Editorial hero cover: twin avatars, day count, live telemetry */}
+      <section className="hero" aria-label="Relationship summary">
         <div className="bgimg" style={{backgroundImage: `url(${dailyImageUrl(todayKey() + space.pair.id.slice(0, 4), 900, 600)})`}} />
         <div className="shade" />
         <div className="content col" style={{gap: 14}}>
           <div className="pair">
-            <Avatar p={me} size={58} />
-            <span className="heartline">{mode === 'couple' ? '💗' : '✨'}</span>
-            <Avatar p={peer} size={58} conn={space.conn} />
+            <Avatar p={me} size={56} />
+            <span className="heartline" aria-hidden="true">
+              {mode === 'couple' ? <Heart size={16} fill="currentColor" /> : <Sparkles size={16} />}
+            </span>
+            <Avatar p={peer} size={56} conn={space.conn} />
           </div>
           <div className="center">
             {data.since ? (
               <>
                 <div className="count">{data.days.toLocaleString()}</div>
-                <div className="small" style={{opacity: 0.9}}>
+                <div className="count-sub">
                   days {mode === 'couple' ? 'together' : 'of friendship'}
                 </div>
               </>
             ) : (
-              <button className="btn sm" style={{background: 'rgba(255,255,255,.25)'}} onClick={() => goTab('moments')}>
+              <button
+                type="button"
+                className="btn sm"
+                style={{background: 'rgba(253, 251, 247, 0.2)', border: '1px solid rgba(253, 251, 247, 0.38)', color: '#fdfbf7'}}
+                onClick={() => goTab('moments')}
+              >
                 Set your {mode === 'couple' ? 'anniversary' : 'friendiversary'}
               </button>
             )}
           </div>
-          <div className="row wrap" style={{justifyContent: 'center', gap: 8, fontSize: 12.5}}>
-            <span className="chip" style={{background: 'rgba(0,0,0,.25)', color: '#fff'}}>
-              {space.online ? (pp.visible === false ? '🟢 Online · away' : '🟢 Online') : data.lastSeen ? `Seen ${fmtAgo(data.lastSeen)}` : space.conn === 'searching' ? 'Connecting…' : 'Offline'}
+          <div className="row wrap" style={{justifyContent: 'center', gap: 7}}>
+            <span className="hero-pill">
+              <i className={cx('status-dot', space.online && 'on', space.conn === 'searching' && 'searching')} aria-hidden="true" />
+              {space.online ? (pp.visible === false ? 'Online · away' : 'Online') : data.lastSeen ? `Seen ${fmtAgo(data.lastSeen)}` : space.conn === 'searching' ? 'Connecting…' : 'Offline'}
             </span>
-            {data.peerStatus && <span className="chip" style={{background: 'rgba(0,0,0,.25)', color: '#fff'}}>{data.peerStatus}</span>}
+            {data.peerStatus && <span className="hero-pill">{data.peerStatus}</span>}
             {space.online && pp.battery !== undefined && (
-              <span className="chip" style={{background: 'rgba(0,0,0,.25)', color: '#fff'}}>
-                {pp.charging ? <BatteryCharging size={14} /> : <BatteryMedium size={14} />} {pp.battery}%
+              <span className="hero-pill tabular">
+                {pp.charging ? <BatteryCharging size={13} aria-hidden="true" /> : <BatteryMedium size={13} aria-hidden="true" />}
+                {pp.battery}%
               </span>
             )}
             {peerTime && (
-              <span className="chip" style={{background: 'rgba(0,0,0,.25)', color: '#fff'}}>
-                <Clock size={13} /> {peerTime}
+              <span className="hero-pill tabular">
+                <Clock size={12} aria-hidden="true" />
+                {peerTime}
               </span>
             )}
             {data.distance !== null && (
-              <span className="chip" style={{background: 'rgba(0,0,0,.25)', color: '#fff'}} onClick={() => push('map')}>
-                <MapPin size={13} /> {fmtDistance(data.distance)}
-              </span>
+              <button type="button" className="hero-pill tabular" onClick={() => push('map')}>
+                <MapPin size={12} aria-hidden="true" />
+                {fmtDistance(data.distance)}
+              </button>
             )}
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Thinking-of-you touches */}
-      <div className="card" style={{marginTop: 14}} data-focus="touch">
+      {/* Thinking-of-you haptic touches */}
+      <section className="card" style={{marginTop: 14}} data-focus="touch">
         <div className="row between" style={{marginBottom: 10}}>
-          <h3>Send {peer.name} a little something</h3>
+          <span className="card-eyebrow">Send {peer.name} a tap</span>
         </div>
         <div className="touch-bar">
           {touchesFor(mode).map(k => (
-            <button key={k} className="touch-btn" onClick={() => sendTouch(k)} aria-label={TOUCHES[k].label}>
-              {TOUCHES[k].emoji}
+            <button key={k} type="button" className="touch-btn" onClick={() => sendTouch(k)} aria-label={TOUCHES[k].label}>
+              <span className="em" aria-hidden="true">{TOUCHES[k].emoji}</span>
+              <span className="tl">{TOUCH_SHORT[k] ?? k}</span>
             </button>
           ))}
         </div>
-      </div>
+      </section>
 
       <ReachabilityCard />
 
-      {/* Nudges */}
+      {/* Gentle SDT Nudges */}
       {data.nudges.length > 0 && (
-        <div className="section">
+        <section className="section">
           <div className="section-title">
             <h3>For you two</h3>
           </div>
           {data.nudges.map(n => (
             <NudgeCard key={n.id} n={n} onAction={onNudge} />
           ))}
-        </div>
+        </section>
       )}
 
+      {/* Daily question editorial feature card */}
+      <section className="section">
+        <button type="button" className="card tap daily-feature" onClick={() => push('daily')}>
+          <div className="row between" style={{width: '100%'}}>
+            <span className="card-eyebrow">
+              <MessageSquareQuote size={14} className="accent-text" aria-hidden="true" />
+              Today's question
+            </span>
+            <span className="daily-status">
+              <span className={cx(iAnswered && 'done')}>
+                {iAnswered ? <Check size={12} aria-hidden="true" /> : <Circle size={10} aria-hidden="true" />} You
+              </span>
+              <span className={cx(theyAnswered && 'done')}>
+                {theyAnswered ? <Check size={12} aria-hidden="true" /> : <Circle size={10} aria-hidden="true" />} {peer.name}
+              </span>
+            </span>
+          </div>
+          <div className="row between" style={{width: '100%', alignItems: 'flex-end'}}>
+            <h2 style={{fontSize: 19, fontWeight: 560, lineHeight: 1.3}} className="grow">{data.question}</h2>
+            <ChevronRight size={18} className="muted" style={{flexShrink: 0, marginBottom: 2}} aria-hidden="true" />
+          </div>
+        </button>
+      </section>
+
       {/* Moods */}
-      <div className="section" data-focus="mood">
+      <section className="section" data-focus="mood">
         <div className="section-title">
           <h3>Moods</h3>
         </div>
         <div className="grid2">
-          <button className="card tap" style={{textAlign: 'left'}} onClick={() => setMoodOpen(true)}>
-            <div className="small muted">You</div>
-            <div style={{fontSize: 30}}>{data.myMood?.emoji ?? '➕'}</div>
-            <div className="small" style={{fontWeight: 600}}>{data.myMood ? data.myMood.label : 'Share your mood'}</div>
-            {data.myMood && <div className="tiny muted">{fmtAgo(data.myMood.ts)}</div>}
+          <button type="button" className="card tap mood-card" onClick={() => setMoodOpen(true)}>
+            <span className="card-eyebrow">You</span>
+            <div style={{fontSize: 30, lineHeight: 1.1}} aria-hidden="true">{data.myMood?.emoji ?? '+'}</div>
+            <div style={{fontWeight: 600, fontFamily: 'var(--font-display)', fontSize: 16}}>
+              {data.myMood ? data.myMood.label : 'Share mood'}
+            </div>
+            <div className="tiny muted">{data.myMood ? fmtAgo(data.myMood.ts) : 'Tap to update'}</div>
           </button>
-          <div className="card">
-            <div className="small muted">{peer.name}</div>
-            <div style={{fontSize: 30}}>{data.peerMood?.emoji ?? '…'}</div>
-            <div className="small" style={{fontWeight: 600}}>{data.peerMood?.label ?? 'No mood yet'}</div>
-            {data.peerMood?.note && <div className="tiny muted ellipsis">“{data.peerMood.note}”</div>}
+          <div className="card mood-card">
+            <span className="card-eyebrow">{peer.name}</span>
+            <div style={{fontSize: 30, lineHeight: 1.1}} aria-hidden="true">{data.peerMood?.emoji ?? '·'}</div>
+            <div style={{fontWeight: 600, fontFamily: 'var(--font-display)', fontSize: 16}}>
+              {data.peerMood?.label ?? 'No mood yet'}
+            </div>
+            {data.peerMood?.note && <div className="tiny muted ellipsis" style={{fontStyle: 'italic'}}>“{data.peerMood.note}”</div>}
             {data.peerMood && <div className="tiny muted">{fmtAgo(data.peerMood.ts)}</div>}
           </div>
         </div>
-      </div>
-
-      {/* Daily question */}
-      <button className="card tap" style={{width: '100%', textAlign: 'left', marginTop: 14}} onClick={() => push('daily')}>
-        <div className="row between">
-          <span className="small muted">💭 Today's question</span>
-          <span className="tiny muted">
-            {data.daily?.answers[space.me] ? '✓ You' : '○ You'} · {data.daily?.answers[space.peer] ? `✓ ${peer.name}` : `○ ${peer.name}`}
-          </span>
-        </div>
-        <h3 style={{marginTop: 6, fontSize: 17}}>{data.question}</h3>
-      </button>
+      </section>
 
       {/* Photo of the day */}
-      <button className="card tap" style={{width: '100%', textAlign: 'left', marginTop: 14}} onClick={() => push('photo')}>
-        <div className="row between" style={{marginBottom: 10}}>
-          <span className="small muted">📸 Today's moments</span>
-          <ChevronRight size={16} className="muted" />
-        </div>
-        <div className="grid2">
-          {[data.myPhoto, data.peerPhoto].map((p, i) => (
-            <div key={i} style={{aspectRatio: '1', borderRadius: 16, overflow: 'hidden', background: 'var(--surface-2)', display: 'grid', placeItems: 'center'}}>
-              {p ? (
-                <MediaImg id={p.mediaId} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
-              ) : (
-                <span className="small muted">{i === 0 ? 'Tap to share yours' : `Waiting for ${peer.name}`}</span>
-              )}
-            </div>
-          ))}
-        </div>
-      </button>
+      <section className="section">
+        <button type="button" className="card tap" style={{width: '100%', textAlign: 'left'}} onClick={() => push('photo')}>
+          <div className="row between" style={{marginBottom: 10}}>
+            <span className="card-eyebrow">
+              <Camera size={14} className="accent-text" aria-hidden="true" />
+              Today's moments
+            </span>
+            <ChevronRight size={16} className="muted" aria-hidden="true" />
+          </div>
+          <div className="grid2">
+            {[data.myPhoto, data.peerPhoto].map((p, i) => {
+              const locked = i === 1 && !!p && !data.myPhoto
+              return (
+                <div key={i} style={{position: 'relative', aspectRatio: '1', borderRadius: 14, overflow: 'hidden', background: 'var(--surface-2)', border: '1px solid var(--border)', display: 'grid', placeItems: 'center'}}>
+                  {p ? (
+                    <>
+                      <MediaImg id={p.mediaId} style={{width: '100%', height: '100%', objectFit: 'cover', filter: locked ? 'blur(14px)' : undefined}} />
+                      {locked && (
+                        <div className="photo-overlay">
+                          <Lock size={18} aria-hidden="true" />
+                          <span>Share to unblur</span>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <span className="small muted center" style={{padding: 8}}>
+                      {i === 0 ? 'Tap to share yours' : `Waiting for ${peer.name}`}
+                    </span>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </button>
+      </section>
 
       {/* Upcoming */}
       {data.next.length > 0 && (
-        <div className="section">
+        <section className="section">
           <div className="section-title">
             <h3>Coming up</h3>
-            <button className="small" style={{color: 'var(--accent)', fontWeight: 600}} onClick={() => goTab('moments')}>
+            <button type="button" className="small accent-text" style={{fontWeight: 600}} onClick={() => goTab('moments')}>
               See all
             </button>
           </div>
-          <div className="card">
+          <div className="card flush">
             {data.next.map(u => (
               <div key={u.key} className="list-row day-card">
-                <div className="em" style={{width: 40, height: 40, fontSize: 20}}>
+                <div className="em" style={{width: 40, height: 40, fontSize: 19}} aria-hidden="true">
                   {u.emoji}
                 </div>
                 <div className="grow">
-                  <h3 className="ellipsis">{u.title}</h3>
-                  <div className="tiny muted">{u.date.toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'})}{u.years ? ` · ${u.years} yr` : ''}</div>
+                  <h3 className="ellipsis" style={{fontFamily: 'var(--font)', fontWeight: 600, fontSize: 14.5}}>{u.title}</h3>
+                  <div className="tiny muted">
+                    {u.date.toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'})}
+                    {u.years ? ` · ${u.years} yr` : ''}
+                  </div>
                 </div>
-                <div className="small" style={{fontWeight: 700, color: 'var(--accent)'}}>
+                <div className="small accent-text tabular" style={{fontWeight: 650}}>
                   {inDaysLabel(u.inDays)}
                 </div>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
       {/* Quick actions */}
-      <div className="section grid3">
-        <button className="card tap col" style={{alignItems: 'center', gap: 6}} onClick={() => space.call.start(false)}>
-          <Phone size={22} color="var(--accent)" />
-          <span className="small">Call</span>
+      <section className="section grid3" aria-label="Quick actions">
+        <button type="button" className="card tap col" style={{alignItems: 'center', gap: 6, padding: 14}} onClick={() => space.call.start(false)}>
+          <Phone size={20} className="accent-text" aria-hidden="true" />
+          <span className="small" style={{fontWeight: 550}}>Call</span>
         </button>
-        <button className="card tap col" style={{alignItems: 'center', gap: 6}} onClick={() => space.call.start(true)}>
-          <Video size={22} color="var(--accent)" />
-          <span className="small">Video</span>
+        <button type="button" className="card tap col" style={{alignItems: 'center', gap: 6, padding: 14}} onClick={() => space.call.start(true)}>
+          <Video size={20} className="accent-text" aria-hidden="true" />
+          <span className="small" style={{fontWeight: 550}}>Video</span>
         </button>
-        <button className="card tap col" style={{alignItems: 'center', gap: 6}} onClick={() => push('map')}>
-          <MapPin size={22} color="var(--accent)" />
-          <span className="small">Location</span>
+        <button type="button" className="card tap col" style={{alignItems: 'center', gap: 6, padding: 14}} onClick={() => push('map')}>
+          <MapPin size={20} className="accent-text" aria-hidden="true" />
+          <span className="small" style={{fontWeight: 550}}>Location</span>
         </button>
-      </div>
+      </section>
 
       {space.call.state.error && (
         <div className="card row" style={{marginTop: 14}}>
           <span className="grow small">{space.call.state.error}</span>
-          <button className="icon-btn plain" onClick={() => space.call.clearError()} aria-label="Dismiss">
-            <X size={16} />
+          <button type="button" className="icon-btn plain" onClick={() => space.call.clearError()} aria-label="Dismiss">
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
       )}
 
       <MoodSheet space={space} open={moodOpen} onClose={() => setMoodOpen(false)} />
-    </div>
+    </main>
   )
 }

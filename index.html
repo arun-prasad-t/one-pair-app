@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#120d14" />
+    <meta name="theme-color" content="#f6f2fa" />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <title>OnePair</title>
-    <!-- Matches the native splash so there is no white flash before the app boots -->
-    <style>html,body{background:#120d14;margin:0}</style>
+    <!-- Matches the native splash so there is no flash before the app boots; layered so app.css always overrides it -->
+    <style>@layer reset{html,body{background:#f6f2fa;margin:0}@media(prefers-color-scheme:dark){html,body{background:#130f1a}}}</style>
   </head>
   <body>
     <div id="root"></div>

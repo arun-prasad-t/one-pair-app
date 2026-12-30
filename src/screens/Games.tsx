@@ -1,4 +1,4 @@
-import {RotateCcw, Shuffle} from 'lucide-react'
+import {Circle, Flame, MessageCircle, RotateCcw, Shuffle, X} from 'lucide-react'
 import {burst} from '../components/Fx'
 import {Avatar, TopBar} from '../components/ui'
 import {DARES, THIS_OR_THAT, TRUTHS, WOULD_YOU_RATHER} from '../lib/content'
@@ -21,10 +21,14 @@ const TicTacToe = ({space}: {space: Space}) => {
   const me = space.me
   const peer = space.peer
   const fresh = (starter: string, scores: Record<string, number> = {}): TTT => ({board: Array(9).fill(''), turn: starter, winner: '', starter, scores})
-  // Deterministic first starter so both devices agree before any move is synced.
   const g = (space.games.get('ttt') as TTT | undefined) ?? fresh([me, peer].sort()[0])
   const line = winLine(g.board)
-  const mark = (d: string) => (d === g.starter ? '❌' : d ? '⭕' : '')
+  const renderMark = (d: string, size = 34) =>
+    d === g.starter ? (
+      <X size={size} strokeWidth={2.8} className="accent-text" aria-label="X" />
+    ) : d ? (
+      <Circle size={size - 4} strokeWidth={2.8} style={{color: 'var(--text-2)'}} aria-label="O" />
+    ) : null
 
   const play = (i: number) => {
     if (g.winner || g.board[i] || g.turn !== me) return
@@ -38,36 +42,45 @@ const TicTacToe = ({space}: {space: Space}) => {
     if (w) burst('🏆', 10)
   }
 
-  const status = g.winner === 'draw' ? "It's a draw!" : g.winner ? (g.winner === me ? 'You won! 🎉' : `${space.peerProfile().name} won`) : g.turn === me ? 'Your move' : `Waiting for ${space.peerProfile().name}…`
+  const status = g.winner === 'draw' ? "It's a draw!" : g.winner ? (g.winner === me ? 'You won!' : `${space.peerProfile().name} won`) : g.turn === me ? 'Your move' : `Waiting for ${space.peerProfile().name}…`
 
   return (
     <>
       <div className="card row between">
         <div className="col" style={{alignItems: 'center', gap: 4}}>
-          <Avatar p={space.myProfile()} size={44} />
-          <b>{g.scores[me] ?? 0}</b>
+          <Avatar p={space.myProfile()} size={42} />
+          <b className="mono" style={{fontSize: 18}}>{g.scores[me] ?? 0}</b>
         </div>
-        <div className="center">
+        <div className="center col" style={{alignItems: 'center', gap: 4}}>
           <h2>{status}</h2>
-          <div className="tiny muted">{mark(me)} is you</div>
+          <div className="tiny muted row" style={{gap: 4}}>
+            {renderMark(me, 14)} <span>is you</span>
+          </div>
         </div>
         <div className="col" style={{alignItems: 'center', gap: 4}}>
-          <Avatar p={space.peerProfile()} size={44} />
-          <b>{g.scores[peer] ?? 0}</b>
+          <Avatar p={space.peerProfile()} size={42} />
+          <b className="mono" style={{fontSize: 18}}>{g.scores[peer] ?? 0}</b>
         </div>
       </div>
       <div className="card" style={{marginTop: 14}}>
         <div className="ttt">
           {g.board.map((c, i) => (
-            <button key={i} className={cx(line?.includes(i) && 'win')} onClick={() => play(i)}>
-              {mark(c)}
+            <button
+              key={i}
+              type="button"
+              className={cx(line?.includes(i) && 'win')}
+              onClick={() => play(i)}
+              disabled={!!g.winner || !!c || g.turn !== me}
+              aria-label={`Cell ${i + 1}${c ? (c === g.starter ? ' X' : ' O') : ''}`}
+            >
+              {renderMark(c)}
             </button>
           ))}
         </div>
       </div>
       {g.winner && (
-        <button className="btn block" style={{marginTop: 14}} onClick={() => space.games.set('ttt', fresh(g.starter === me ? peer : me, g.scores))}>
-          <RotateCcw size={18} /> Rematch
+        <button type="button" className="btn block" style={{marginTop: 14}} onClick={() => space.games.set('ttt', fresh(g.starter === me ? peer : me, g.scores))}>
+          <RotateCcw size={17} aria-hidden="true" /> Rematch
         </button>
       )}
     </>
@@ -79,7 +92,7 @@ const TicTacToe = ({space}: {space: Space}) => {
 type Picks = {idx: number; picks: Record<string, number>}
 
 const PickGame = ({space, id, deck, title}: {space: Space; id: string; deck: [string, string][]; title: string}) => {
-  const g = (space.games.get(id) as Picks | undefined) ?? {idx: parseInt(space.pair.id.slice(0, 6), 16) % deck.length, picks: {}}
+  const g = (space.games.get(id) as Picks | undefined) ?? {idx: (parseInt(space.pair.id.slice(0, 6), 16) || 0) % deck.length, picks: {}}
   const [a, b] = deck[g.idx % deck.length]
   const mine = g.picks[space.me]
   const theirs = g.picks[space.peer]
@@ -94,26 +107,41 @@ const PickGame = ({space, id, deck, title}: {space: Space; id: string; deck: [st
 
   return (
     <>
-      <div className="card center">
-        <div className="small muted">{title}</div>
-        <div className="col" style={{gap: 12, marginTop: 14}}>
-          {[a, b].map((opt, i) => (
-            <button key={i} className={cx('choice', mine === i && 'mine')} onClick={() => pick(i)}>
-              {opt}
-              {both && (
-                <div className="tiny muted" style={{marginTop: 6}}>
-                  {mine === i && 'You'} {mine === i && theirs === i && '&'} {theirs === i && space.peerProfile().name}
-                </div>
-              )}
-            </button>
-          ))}
+      <div className="card col" style={{gap: 16}}>
+        <span className="card-eyebrow" style={{alignSelf: 'center'}}>{title}</span>
+        <div className="versus-stack">
+          <button type="button" className={cx('choice', mine === 0 && 'mine')} aria-pressed={mine === 0} onClick={() => pick(0)}>
+            {a}
+            {both && (
+              <div className="tiny muted" style={{fontFamily: 'var(--font)', fontWeight: 550, marginTop: 8}}>
+                {mine === 0 && 'You'} {mine === 0 && theirs === 0 && '&'} {theirs === 0 && space.peerProfile().name}
+              </div>
+            )}
+          </button>
+          <span className="versus-or" aria-hidden="true">OR</span>
+          <button type="button" className={cx('choice', mine === 1 && 'mine')} aria-pressed={mine === 1} onClick={() => pick(1)}>
+            {b}
+            {both && (
+              <div className="tiny muted" style={{fontFamily: 'var(--font)', fontWeight: 550, marginTop: 8}}>
+                {mine === 1 && 'You'} {mine === 1 && theirs === 1 && '&'} {theirs === 1 && space.peerProfile().name}
+              </div>
+            )}
+          </button>
         </div>
-        <div className="small" style={{marginTop: 16, minHeight: 20}}>
-          {both ? (mine === theirs ? '✨ You match!' : 'Opposites attract 😄') : mine !== undefined ? `Waiting for ${space.peerProfile().name}…` : theirs !== undefined ? `${space.peerProfile().name} picked – your turn!` : 'Pick one'}
+        <div className="small center muted" style={{minHeight: 20, color: both && mine === theirs ? 'var(--accent-fg)' : undefined, fontWeight: both ? 600 : undefined}}>
+          {both
+            ? mine === theirs
+              ? 'You matched!'
+              : 'Opposites attract'
+            : mine !== undefined
+              ? `Waiting for ${space.peerProfile().name}…`
+              : theirs !== undefined
+                ? `${space.peerProfile().name} picked — your turn`
+                : 'Pick your side'}
         </div>
       </div>
-      <button className="btn block ghost" style={{marginTop: 14}} onClick={() => space.games.set(id, {idx: (g.idx + 1 + Math.floor(Math.random() * 5)) % deck.length, picks: {}})}>
-        <Shuffle size={18} /> Next
+      <button type="button" className="btn block ghost" style={{marginTop: 14}} onClick={() => space.games.set(id, {idx: (g.idx + 1 + Math.floor(Math.random() * 5)) % deck.length, picks: {}})}>
+        <Shuffle size={17} aria-hidden="true" /> Next prompt
       </button>
     </>
   )
@@ -134,28 +162,29 @@ const TruthOrDare = ({space}: {space: Space}) => {
   const forName = g ? (g.for === space.me ? 'You' : space.peerProfile().name) : ''
   return (
     <>
-      <div className="card center" style={{minHeight: 220, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 12}}>
+      <div className="card center col" style={{minHeight: 224, justifyContent: 'center', gap: 14}}>
         {g ? (
           <>
             <div className="chip on" style={{alignSelf: 'center'}}>
-              {g.kind === 'truth' ? '🗣️ Truth' : '🔥 Dare'} for {forName}
+              {g.kind === 'truth' ? <MessageCircle size={14} aria-hidden="true" /> : <Flame size={14} aria-hidden="true" />}
+              {g.kind === 'truth' ? 'Truth' : 'Dare'} for {forName}
             </div>
-            <h2 style={{fontSize: 21}}>{g.text}</h2>
+            <h2 className="question-prompt">{g.text}</h2>
           </>
         ) : (
           <div className="muted">Pick truth or dare to start. Turns alternate automatically.</div>
         )}
       </div>
       <div className="grid2" style={{marginTop: 14}}>
-        <button className="btn ghost" onClick={() => spin('truth')}>
-          🗣️ Truth
+        <button type="button" className="btn ghost" onClick={() => spin('truth')}>
+          <MessageCircle size={16} aria-hidden="true" /> Truth
         </button>
-        <button className="btn" onClick={() => spin('dare')}>
-          🔥 Dare
+        <button type="button" className="btn" onClick={() => spin('dare')}>
+          <Flame size={16} aria-hidden="true" /> Dare
         </button>
       </div>
       {g && (
-        <button className="btn block outline" style={{marginTop: 12}} onClick={() => goTab('chat')}>
+        <button type="button" className="btn block outline" style={{marginTop: 12}} onClick={() => goTab('chat')}>
           Answer in chat
         </button>
       )}
@@ -169,12 +198,12 @@ export default function Games({game}: {game: 'game-ttt' | 'game-wyr' | 'game-tod
   if (!space) return null
   const titles = {'game-ttt': 'Tic-tac-toe', 'game-wyr': 'Would you rather', 'game-tod': 'Truth or dare', 'game-tot': 'This or that'}
   return (
-    <div className="screen full">
+    <main className="screen full">
       <TopBar title={titles[game]} sub={space.online ? `Playing live with ${space.peerProfile().name}` : 'Moves sync when you both are online'} />
       {game === 'game-ttt' && <TicTacToe space={space} />}
-      {game === 'game-wyr' && <PickGame space={space} id="wyr" deck={WOULD_YOU_RATHER} title="Would you rather…" />}
-      {game === 'game-tot' && <PickGame space={space} id="tot" deck={THIS_OR_THAT} title="This or that?" />}
+      {game === 'game-wyr' && <PickGame space={space} id="wyr" deck={WOULD_YOU_RATHER} title="Would you rather" />}
+      {game === 'game-tot' && <PickGame space={space} id="tot" deck={THIS_OR_THAT} title="This or that" />}
       {game === 'game-tod' && <TruthOrDare space={space} />}
-    </div>
+    </main>
   )
 }

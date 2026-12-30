@@ -22,8 +22,8 @@ export default defineConfig(({mode}) => ({
         name: 'OnePair',
         short_name: 'OnePair',
         description: 'Private peer-to-peer space for best friends and couples',
-        theme_color: '#e8577e',
-        background_color: '#120d14',
+        theme_color: '#6b3fa0',
+        background_color: '#130f1a',
         display: 'standalone',
         orientation: 'portrait',
         icons: [

@@ -27,7 +27,9 @@ const describe = (m: Msg) => {
     case 'location':
       return '📍 Location'
     case 'sticker':
-      return m.text ?? ''
+      if (m.mediaId) return m.name ? `✨ Sticker: ${m.name}` : '✨ Sticker'
+      if (m.text?.startsWith('pack:')) return `✨ ${m.name || 'Sticker'}`
+      return m.text ?? '✨ Sticker'
     case 'touch':
       return `${TOUCHES[m.text ?? '']?.emoji ?? '💫'} ${TOUCHES[m.text ?? '']?.label ?? ''}`
     case 'call':

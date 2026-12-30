@@ -6,6 +6,18 @@ Each `## [x.y.z]` section becomes the GitHub Release notes for tag `vx.y.z`.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-30
+
+### Added
+- **Memory Calendar:** Interactive month grid (default view in **Moments** and 1-tap shortcut from the **Home** header) with color-coded activity dots (memory/photo, question/letter, chat/mood), special-day corner badges, a month/year quick-jump picker, and a full day-by-day activity breakdown with an **"Open chat from this day"** deep-link jump.
+- **WhatsApp / Telegram-style chat replies & bidirectional swipe:** Full-row swipe **right** (WhatsApp) or **left** (Telegram) to reply with rubber-band drag, haptic pulse, and an armed reply badge; clickable quoted replies with media thumbnails that scroll to and highlight the original message; centered hover/focus reply & action buttons; pill composer with persistent sticker/attach/camera triggers; and a scroll-to-bottom button.
+- **Stickers & Sticker Maker:** **Love** and **Vibes** offline SVG sticker packs (24 stickers) + 32 emojis, tabbed tray with **Recent**, custom **Text Badge** and **Photo/GIF** Sticker Maker synced P2P via `space.stickers`, and **"Save to stickers"** from chat photos and stickers.
+- **Bulk WhatsApp sticker import:** New **`WA`** tray tab with lazy 40-item scroll windowing, pack filter chips, an **`Animated`** filter, and a circular `+` button. On Android, a native SAF folder picker pre-points to WhatsApp and WhatsApp Business sticker folders with persistable read access for 1-tap **Sync new**. Includes built-in `.wastickers` / `.zip` extraction (`title.txt` pack naming, skips `tray.*`), `uri|size` + SHA-256 deduplication, local IndexedDB storage (zero Yjs CRDT bloat), and on-demand P2P transfer when sent.
+
+### Changed
+- **OneSet redesign & Royal Plum purple theme:** Complete visual refresh using `lucide-react` UI icons, offline-bundled `Fraunces Variable`, `Geist Variable`, and `IBM Plex Mono` fonts (`.woff2`), cascade-layered CSS, native `<dialog>` bottom sheets, and a Royal Plum (`#6b3fa0` / `#130f1a`) palette across all 6 themes plus Android splash, launcher, notification, and status-bar tints. Includes an automatic one-time migration from the previous `#0f5c56` teal default.
+- Improved touch ergonomics and accessibility (`touch-action: pan-y`, `overflow-x: clip` on swipe rows, touch `user-select: none` on bubbles, `:focus-visible` outlines, and `forced-colors` support).
+
 ## [1.2.2] - 2026-10-17
 
 ### Fixed
@@ -79,7 +91,10 @@ Each `## [x.y.z]` section becomes the GitHub Release notes for tag `vx.y.z`.
 - **Instant Android notifications** for messages, touches and incoming calls while the app is in the background, using separate "Messages & calls" and "Gentle nudges" channels.
 - **CI and release automation**: GitHub Actions build the APK and PWA, publish a Release with these notes, and deploy to GitHub Pages.
 
-[Unreleased]: https://github.com/OWNER/REPO/compare/v1.2.0...HEAD
-[1.2.0]: https://github.com/OWNER/REPO/compare/v1.1.0...v1.2.0
-[1.1.0]: https://github.com/OWNER/REPO/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/OWNER/REPO/releases/tag/v1.0.0
+[Unreleased]: https://github.com/arun-prasad-t/one-pair-app/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/arun-prasad-t/one-pair-app/compare/v1.2.2...v1.3.0
+[1.2.2]: https://github.com/arun-prasad-t/one-pair-app/compare/v1.2.1...v1.2.2
+[1.2.1]: https://github.com/arun-prasad-t/one-pair-app/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/arun-prasad-t/one-pair-app/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/arun-prasad-t/one-pair-app/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/arun-prasad-t/one-pair-app/releases/tag/v1.0.0

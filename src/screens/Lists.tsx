@@ -1,5 +1,5 @@
 import {useMemo, useState} from 'react'
-import {Check, Plus, Trash2} from 'lucide-react'
+import {Check, Compass, Film, Gift, Lightbulb, MapPin, Plus, Trash2} from 'lucide-react'
 import {burst} from '../components/Fx'
 import {Empty, TopBar} from '../components/ui'
 import {haptic} from '../lib/platform'
@@ -7,12 +7,12 @@ import {useActiveSpace, useSpaceVersion} from '../lib/spaces'
 import type {ListName} from '../lib/types'
 import {cx, uid} from '../lib/util'
 
-const LISTS: [ListName, string, string][] = [
-  ['bucket', '🌍', 'Bucket list'],
-  ['watch', '🍿', 'Watchlist'],
-  ['ideas', '💡', 'Ideas'],
-  ['places', '📍', 'Places'],
-  ['wish', '🎁', 'Wishlist']
+const LISTS: {id: ListName; icon: typeof Compass; label: string}[] = [
+  {id: 'bucket', icon: Compass, label: 'Bucket list'},
+  {id: 'watch', icon: Film, label: 'Watchlist'},
+  {id: 'ideas', icon: Lightbulb, label: 'Ideas'},
+  {id: 'places', icon: MapPin, label: 'Places'},
+  {id: 'wish', icon: Gift, label: 'Wishlist'}
 ]
 
 export default function Lists() {
@@ -36,51 +36,60 @@ export default function Lists() {
   }
 
   const done = items.filter(i => i.done).length
+  const ActiveIcon = LISTS.find(l => l.id === list)!.icon
 
   return (
-    <div className="screen full">
+    <main className="screen full">
       <TopBar title="Shared lists" sub={items.length ? `${done} of ${items.length} done` : 'Plan things together'} />
       <div className="chips">
-        {LISTS.map(([k, e, label]) => (
-          <button key={k} className={cx('chip', list === k && 'on')} onClick={() => setList(k)}>
-            {e} {label}
-          </button>
-        ))}
+        {LISTS.map(l => {
+          const Icon = l.icon
+          return (
+            <button key={l.id} type="button" className={cx('chip', list === l.id && 'on')} aria-pressed={list === l.id} onClick={() => setList(l.id)}>
+              <Icon size={14} aria-hidden="true" />
+              {l.label}
+            </button>
+          )
+        })}
       </div>
       <div className="row" style={{marginTop: 14}}>
         <input className="input" placeholder="Add something…" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()} maxLength={140} />
-        <button className="icon-btn accent" onClick={add} aria-label="Add">
-          <Plus size={20} />
+        <button type="button" className="icon-btn accent" onClick={add} aria-label="Add item">
+          <Plus size={20} aria-hidden="true" />
         </button>
       </div>
-      <div className="card" style={{marginTop: 14, paddingTop: 4, paddingBottom: 4}}>
+      <div className="card flush" style={{marginTop: 14}}>
         {items.length === 0 ? (
-          <Empty emoji={LISTS.find(l => l[0] === list)![1]} title="Nothing here yet" />
+          <Empty icon={<ActiveIcon size={22} />} title="Nothing here yet">
+            Add an item above and it syncs to both of you.
+          </Empty>
         ) : (
           items.map(i => (
             <div key={i.id} className="list-row">
               <button
+                type="button"
                 className={cx('check', i.done && 'on')}
+                aria-pressed={i.done}
                 onClick={() => {
                   haptic('light')
                   space.lists.set(i.id, {...i, done: !i.done, doneTs: !i.done ? Date.now() : undefined})
                   if (!i.done && list === 'bucket') burst('🎉', 10)
                 }}
-                aria-label="Toggle"
+                aria-label={i.done ? 'Mark undone' : 'Mark done'}
               >
-                {i.done && <Check size={14} />}
+                {i.done && <Check size={14} strokeWidth={2.8} aria-hidden="true" />}
               </button>
               <div className="grow">
                 <div className={cx(i.done && 'done-text')}>{i.text}</div>
                 <div className="tiny muted">added by {i.by === space.me ? 'you' : space.peerProfile().name}</div>
               </div>
-              <button className="icon-btn plain" onClick={() => space.lists.delete(i.id)} aria-label="Delete">
-                <Trash2 size={16} />
+              <button type="button" className="icon-btn plain" onClick={() => space.lists.delete(i.id)} aria-label="Delete item">
+                <Trash2 size={16} aria-hidden="true" />
               </button>
             </div>
           ))
         )}
       </div>
-    </div>
+    </main>
   )
 }

@@ -76,4 +76,13 @@ export type SpaceMeta = {
   title?: string
 }
 
+export type CustomSticker = {
+  id: string
+  mediaId: string
+  mime: string
+  label?: string
+  by: string
+  ts: number
+}
+
 export type {Profile, Mode}
