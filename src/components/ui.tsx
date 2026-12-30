@@ -199,18 +199,101 @@ export const Toasts = () => {
   )
 }
 
-export const Viewer = ({id, mime, onClose}: {id: string; mime?: string; onClose: () => void}) => {
-  const url = useMediaUrl(id)
+export type ViewerItem = {id: string; mime?: string}
+
+export const Viewer = ({
+  id,
+  mime,
+  items,
+  initialIndex = 0,
+  actions,
+  onClose
+}: {
+  id?: string
+  mime?: string
+  items?: ViewerItem[]
+  initialIndex?: number
+  actions?: ReactNode | ((item: ViewerItem, index: number) => ReactNode)
+  onClose: () => void
+}) => {
+  const list = items?.length ? items : id ? [{id, mime}] : []
+  const [idx, setIdx] = useState(() => Math.max(0, Math.min(initialIndex, Math.max(0, list.length - 1))))
+  const touchStartX = useRef<number | null>(null)
+  const current = list[idx] ?? list[0]
+  const url = useMediaUrl(current?.id)
+
+  useEffect(() => {
+    setIdx(Math.max(0, Math.min(initialIndex, Math.max(0, list.length - 1))))
+  }, [initialIndex, list.length])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
+      if (e.key === 'ArrowLeft' && list.length > 1) setIdx(i => (i > 0 ? i - 1 : i))
+      if (e.key === 'ArrowRight' && list.length > 1) setIdx(i => (i < list.length - 1 ? i + 1 : i))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, list.length])
+
+  if (!current) return null
+  const renderedActions = typeof actions === 'function' ? actions(current, idx) : actions
+
   return (
-    <div className="viewer" onClick={onClose} role="dialog" aria-label="Media preview">
-      {url && (mime?.startsWith('video') ? <video src={url} controls autoPlay playsInline onClick={e => e.stopPropagation()} /> : <img src={url} alt="" />)}
+    <div
+      className="viewer"
+      onClick={onClose}
+      onTouchStart={e => {
+        if (e.touches.length === 1) touchStartX.current = e.touches[0].clientX
+      }}
+      onTouchEnd={e => {
+        if (touchStartX.current === null || list.length <= 1 || e.changedTouches.length !== 1) return
+        const dx = e.changedTouches[0].clientX - touchStartX.current
+        touchStartX.current = null
+        if (dx > 50) setIdx(i => (i > 0 ? i - 1 : i))
+        else if (dx < -50) setIdx(i => (i < list.length - 1 ? i + 1 : i))
+      }}
+      role="dialog"
+      aria-label="Media preview"
+    >
+      {list.length > 1 && (
+        <div className="viewer-counter tabular" aria-live="polite">
+          {idx + 1} / {list.length}
+        </div>
+      )}
+      {url &&
+        (current.mime?.startsWith('video') ? (
+          <video src={url} controls autoPlay playsInline onClick={e => e.stopPropagation()} />
+        ) : (
+          <img src={url} alt="" onClick={e => e.stopPropagation()} />
+        ))}
+      {list.length > 1 && (
+        <>
+          <button
+            type="button"
+            className="icon-btn viewer-nav prev"
+            disabled={idx === 0}
+            onClick={e => (e.stopPropagation(), setIdx(i => Math.max(0, i - 1)))}
+            aria-label="Previous photo"
+          >
+            <ChevronLeft size={22} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="icon-btn viewer-nav next"
+            disabled={idx === list.length - 1}
+            onClick={e => (e.stopPropagation(), setIdx(i => Math.min(list.length - 1, i + 1)))}
+            aria-label="Next photo"
+          >
+            <ChevronLeft size={22} style={{transform: 'rotate(180deg)'}} aria-hidden="true" />
+          </button>
+        </>
+      )}
+      {renderedActions && (
+        <div className="viewer-actions" onClick={e => e.stopPropagation()}>
+          {renderedActions}
+        </div>
+      )}
       <button type="button" className="icon-btn x" onClick={onClose} aria-label="Close">
         <X aria-hidden="true" />
       </button>

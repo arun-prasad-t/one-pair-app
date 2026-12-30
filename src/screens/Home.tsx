@@ -2,6 +2,7 @@ import {useEffect, useMemo, useState} from 'react'
 import {
   BatteryCharging,
   BatteryMedium,
+  Bell,
   CalendarDays,
   Camera,
   Check,
@@ -26,6 +27,7 @@ import {daysTogether, inDaysLabel, upcoming} from '../lib/days'
 import {identity, type Mode} from '../lib/identity'
 import {fmtDistance} from '../lib/location'
 import {goTab, openRoute, push} from '../lib/nav'
+import {ensureNotifyPermission} from '../lib/notify'
 import {computeNudges, nudgeRoute, snoozeNudge, type Nudge} from '../lib/nudges'
 import {haptic, onAppVisibility} from '../lib/platform'
 import {nativeBridge} from '../lib/native'
@@ -135,32 +137,59 @@ const MoodSheet = ({space, open, onClose}: {space: Space; open: boolean; onClose
   )
 }
 
-/** Android: one-time prompt to exempt OnePair from battery optimisation so calls ring with the screen off. */
+/** Android: prompts to re-enable blocked notifications or exempt OnePair from battery optimisation so alerts & calls arrive reliably. */
 const ReachabilityCard = () => {
-  const [show, setShow] = useState(false)
+  const [issue, setIssue] = useState<'none' | 'notify' | 'channel' | 'battery'>('none')
+  const check = () => {
+    if (!nativeBridge) return
+    nativeBridge
+      .notificationStatus()
+      .then(st => {
+        if (!st.permissionGranted || !st.notificationsEnabled) setIssue('notify')
+        else if (!st.messagesEnabled) setIssue('channel')
+        else if (!st.unrestrictedBattery && !localStorage.getItem('onepair.reachDismissed')) setIssue('battery')
+        else setIssue('none')
+      })
+      .catch(() => {
+        if (localStorage.getItem('onepair.reachDismissed')) return setIssue('none')
+        nativeBridge!.batteryStatus().then(b => setIssue(b.unrestricted ? 'none' : 'battery')).catch(() => {})
+      })
+  }
   useEffect(() => {
-    if (!nativeBridge || localStorage.getItem('onepair.reachDismissed')) return
-    const check = () => nativeBridge!.batteryStatus().then(b => setShow(!b.unrestricted)).catch(() => {})
+    if (!nativeBridge) return
     check()
     return onAppVisibility(h => !h && check())
   }, [])
-  if (!show) return null
+  if (issue === 'none') return null
+  const isNotify = issue === 'notify' || issue === 'channel'
   return (
     <div className="card nudge" style={{marginTop: 14}}>
       <div className="em" aria-hidden="true">
-        <Phone size={18} className="accent-text" />
+        {isNotify ? <Bell size={18} className="accent-text" /> : <Phone size={18} className="accent-text" />}
       </div>
       <div className="grow">
-        <h3>Don't miss calls</h3>
-        <div className="small muted">Let OnePair run unrestricted so calls ring even when your screen is off.</div>
+        <h3>{isNotify ? 'Turn on notifications' : "Don't miss messages & calls"}</h3>
+        <div className="small muted">
+          {issue === 'channel'
+            ? 'Message alerts are muted in Android settings — turn them back on to hear new messages.'
+            : isNotify
+              ? 'Allow OnePair notifications so messages, memories, and calls appear right away.'
+              : 'Let OnePair run unrestricted so messages and calls arrive even when your screen is off.'}
+        </div>
       </div>
       <div className="col" style={{gap: 4, alignItems: 'flex-end'}}>
-        <button type="button" className="btn sm" onClick={() => nativeBridge!.requestBatteryExemption()}>
-          Allow
+        <button
+          type="button"
+          className="btn sm"
+          onClick={() => (isNotify ? ensureNotifyPermission(true).then(check) : nativeBridge!.requestBatteryExemption())}
+        >
+          {issue === 'channel' ? 'Fix' : 'Allow'}
         </button>
-        <button type="button" className="tiny muted" onClick={() => (localStorage.setItem('onepair.reachDismissed', '1'), setShow(false))}>
-          Not now
-        </button>
+        {!isNotify && (
+          <button type="button" className="tiny muted" onClick={() => (localStorage.setItem('onepair.reachDismissed', '1'), setIssue('none'))}>
+            Not now
+          </button>
+        )}
       </div>
     </div>
   )

@@ -1,26 +1,42 @@
 import {useMemo, useState} from 'react'
 import {ExternalLink, Link2, Images, Play} from 'lucide-react'
-import {Empty, MediaImg, TopBar, Viewer} from '../components/ui'
+import {Empty, MediaImg, TopBar, Viewer, type ViewerItem} from '../components/ui'
+import {dayMediaIds} from '../lib/days'
 import {useActiveSpace, useSpaceVersion} from '../lib/spaces'
 import type {Msg} from '../lib/types'
 import {fmtDay, URL_RE} from '../lib/util'
 
+type GalleryEntry = {id: string; mediaId: string; kind: 'image' | 'video'; mime?: string; ts: number}
+
 export default function Gallery({page}: {page: 'gallery' | 'links'}) {
   const space = useActiveSpace()
   const v = useSpaceVersion(space)
-  const [view, setView] = useState<Msg | null>(null)
+  const [viewIdx, setViewIdx] = useState<number | null>(null)
   const [q, setQ] = useState('')
 
   const {media, links} = useMemo(() => {
-    if (!space) return {media: [], links: []}
-    const media: Msg[] = []
+    if (!space) return {media: [] as GalleryEntry[], links: [] as {url: string; m: Msg}[]}
+    const seen = new Set<string>()
+    const media: GalleryEntry[] = []
     const links: {url: string; m: Msg}[] = []
     for (const m of space.messages) {
       if (space.deleted.get(m.id)) continue
-      if ((m.kind === 'image' || m.kind === 'video') && m.mediaId) media.push(m)
+      if ((m.kind === 'image' || m.kind === 'video') && m.mediaId && !seen.has(m.mediaId)) {
+        seen.add(m.mediaId)
+        media.push({id: m.id, mediaId: m.mediaId, kind: m.kind, mime: m.mime, ts: m.ts})
+      }
       if (m.kind === 'text' && m.text) for (const u of m.text.matchAll(URL_RE)) links.push({url: u[0], m})
     }
-    return {media: media.reverse(), links: links.reverse()}
+    for (const d of space.days.values()) {
+      for (const mid of dayMediaIds(d)) {
+        if (!seen.has(mid)) {
+          seen.add(mid)
+          media.push({id: `day-${d.id}-${mid}`, mediaId: mid, kind: 'image', ts: d.ts})
+        }
+      }
+    }
+    media.sort((a, b) => b.ts - a.ts)
+    return {media, links: links.reverse()}
   }, [space, v])
 
   if (!space) return null
@@ -63,21 +79,23 @@ export default function Gallery({page}: {page: 'gallery' | 'links'}) {
     )
   }
 
+  const viewerItems: ViewerItem[] = media.map(m => ({id: m.mediaId, mime: m.mime}))
+
   return (
     <main className="screen full">
       <TopBar title="Shared gallery" sub={`${media.length} photos & videos`} />
       {media.length === 0 ? (
         <div className="card">
           <Empty icon={<Images size={22} />} title="No photos yet">
-            Photos and videos you share in chat appear here.
+            Photos, GIFs, and videos you share in chat or memories appear here.
           </Empty>
         </div>
       ) : (
         <div className="gallery">
-          {media.map(m => (
-            <button key={m.id} type="button" className="cell" onClick={() => setView(m)} aria-label={m.kind === 'video' ? 'Play video' : 'View photo'}>
+          {media.map((m, i) => (
+            <button key={m.id} type="button" className="cell" onClick={() => setViewIdx(i)} aria-label={m.kind === 'video' ? 'Play video' : 'View photo'}>
               {m.kind === 'image' ? (
-                <MediaImg id={m.mediaId!} />
+                <MediaImg id={m.mediaId} />
               ) : (
                 <div style={{width: '100%', height: '100%', display: 'grid', placeItems: 'center', background: 'var(--surface-2)'}}>
                   <Play size={22} aria-hidden="true" />
@@ -87,7 +105,7 @@ export default function Gallery({page}: {page: 'gallery' | 'links'}) {
           ))}
         </div>
       )}
-      {view?.mediaId && <Viewer id={view.mediaId} mime={view.mime} onClose={() => setView(null)} />}
+      {viewIdx !== null && <Viewer items={viewerItems} initialIndex={viewIdx} onClose={() => setViewIdx(null)} />}
     </main>
   )
 }

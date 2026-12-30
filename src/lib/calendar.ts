@@ -1,4 +1,5 @@
 import type {Space} from './space'
+import {dayMediaIds} from './days'
 import type {DailyEntry, DailyPhoto, ListItem, Mood, Msg, Note, SpecialDay} from './types'
 import {daysBetween, parseDateKey, todayKey} from './util'
 
@@ -256,7 +257,11 @@ export const monthStats = (index: Map<string, DaySummary>, year: number, month: 
     if (!k.startsWith(prefix)) continue
     if (hasActivity(s)) activeDays++
     memories += s.days.filter(d => d.kind === 'memory').length
-    photos += (s.photos.mine ? 1 : 0) + (s.photos.theirs ? 1 : 0) + (s.messages?.media.length ?? 0)
+    photos +=
+      (s.photos.mine ? 1 : 0) +
+      (s.photos.theirs ? 1 : 0) +
+      (s.messages?.media.length ?? 0) +
+      s.days.reduce((sum, d) => sum + dayMediaIds(d).length, 0)
     if (s.daily) questions++
     messages += s.messages?.count ?? 0
   }

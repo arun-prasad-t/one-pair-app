@@ -30,6 +30,7 @@ export const hapticPattern = async (pattern: number[]) => {
 // Capacitor's appStateChange. Everything that cares about foreground/background goes through here.
 
 let hidden = typeof document !== 'undefined' ? document.hidden : false
+let nativeHidden: boolean | null = null
 const visSubs = new Set<(hidden: boolean) => void>()
 
 const setHidden = (h: boolean) => {
@@ -40,6 +41,11 @@ const setHidden = (h: boolean) => {
 
 export const isAppHidden = () => hidden
 
+export const setAppHiddenForTest = (h: boolean) => {
+  nativeHidden = h
+  setHidden(h)
+}
+
 export const onAppVisibility = (f: (hidden: boolean) => void) => {
   visSubs.add(f)
   return () => {
@@ -47,13 +53,38 @@ export const onAppVisibility = (f: (hidden: boolean) => void) => {
   }
 }
 
-document.addEventListener('visibilitychange', () => setHidden(document.hidden))
-if (isNative)
-  import('@capacitor/app').then(({App}) => {
-    App.addListener('appStateChange', ({isActive}) => setHidden(!isActive))
-    App.addListener('pause', () => setHidden(true))
-    App.addListener('resume', () => setHidden(false))
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && nativeHidden === true) return
+  setHidden(document.hidden)
+})
+if (isNative) {
+  import('./native').then(({nativeBridge}) => {
+    if (!nativeBridge) return
+    nativeBridge
+      .getVisibility()
+      .then(({hidden: h}) => {
+        nativeHidden = h
+        setHidden(h)
+      })
+      .catch(() => {})
+    nativeBridge
+      .addListener('visibilityChanged', ({hidden: h}) => {
+        nativeHidden = h
+        setHidden(h)
+      })
+      .catch(() => {})
   })
+  import('@capacitor/app').then(({App}) => {
+    App.addListener('appStateChange', ({isActive}) => {
+      if (!isActive) setHidden(true)
+      else if (nativeHidden !== true) setHidden(false)
+    })
+    App.addListener('pause', () => setHidden(true))
+    App.addListener('resume', () => {
+      if (nativeHidden !== true) setHidden(false)
+    })
+  })
+}
 
 // ---------- Self-initiated system UI ----------
 // Biometric prompts, file/camera pickers and permission dialogs open system activities that briefly

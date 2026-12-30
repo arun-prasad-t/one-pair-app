@@ -1,11 +1,12 @@
 import * as Y from 'yjs'
 import {IndexeddbPersistence} from 'y-indexeddb'
-import {joinRoom, type Room, type MessageAction} from 'trystero'
+import {getRelaySockets, joinRoom, resumeRelayReconnection, type Room, type MessageAction} from 'trystero'
 import {hkdf, hkdfHex, hmacHex, timingSafeEqual} from './crypto'
 import {identity, type PairRecord, type Profile} from './identity'
 import {iceServers} from './settings'
 import {getMedia, hasMedia, putMedia} from './idb'
 import {fromB64, todayKey, toHex, uid} from './util'
+import {dayMediaIds} from './days'
 import {CallController} from './call'
 import type {
   CustomSticker,
@@ -25,6 +26,7 @@ import type {
 export const APP_ID = 'onepair-p2p-v1'
 
 export type ConnState = 'offline' | 'searching' | 'online'
+export type HealthReason = 'tick' | 'network' | 'resume' | 'ntfy' | 'screen'
 
 type Listener = () => void
 type IncomingListener = (m: Msg) => void
@@ -62,6 +64,8 @@ export class Space {
   peerTyping = false
   peerPresence: Presence = {}
   transfers = new Map<string, number>() // mediaId -> progress 0..1
+  lastPeerTrafficAt = 0
+  lastReconnectAt = 0
   version = 0
 
   private room: Room | null = null
@@ -76,10 +80,19 @@ export class Space {
     typing: MessageAction<boolean>
     presence: MessageAction<Presence>
     call: MessageAction<Record<string, string | boolean | number>>
+    hb: MessageAction<{t: 'p' | 'a'; ts: number}>
   }
   private typingTimer?: ReturnType<typeof setTimeout>
   private needTimer?: ReturnType<typeof setTimeout>
+  private retryTimer?: ReturnType<typeof setInterval>
+  private hbProbeTimer?: ReturnType<typeof setTimeout>
+  private healthInterval?: ReturnType<typeof setInterval>
+  private reconnectInFlight: Promise<void> | null = null
   private requested = new Set<string>()
+  private transferAt = new Map<string, number>()
+  private sendQueue: string[] = []
+  private activeSendId: string | null = null
+  private sendPumping = false
   private myPresence: Presence = {}
 
   constructor(pair: PairRecord) {
@@ -90,7 +103,9 @@ export class Space {
     this.call = new CallController(this)
 
     this.doc.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin !== 'remote' && this.peerId) this.act?.up.send(update, {target: this.peerId}).catch(() => {})
+      if (origin !== 'remote' && this.peerId) {
+        this.act?.up.send(update, {target: this.peerId}).catch(() => this.probeOrReconnect())
+      }
       if (origin === 'remote') this.scheduleNeedCheck()
       this.bump()
     })
@@ -107,6 +122,14 @@ export class Space {
 
   get peer() {
     return this.pair.peerDevice
+  }
+
+  private touchPeer() {
+    this.lastPeerTrafficAt = Date.now()
+  }
+
+  isPeerStale() {
+    return !this.online || (this.lastPeerTrafficAt > 0 && Date.now() - this.lastPeerTrafficAt > 40_000)
   }
 
   // ---------- subscriptions ----------
@@ -170,51 +193,83 @@ export class Space {
       need: room.makeAction<string[]>('need'),
       typing: room.makeAction<boolean>('typing'),
       presence: room.makeAction<Presence>('presence'),
-      call: room.makeAction<Record<string, string | boolean | number>>('call')
+      call: room.makeAction<Record<string, string | boolean | number>>('call'),
+      hb: room.makeAction<{t: 'p' | 'a'; ts: number}>('hb')
     }
 
     const bin = (d: unknown) => (d instanceof Uint8Array ? d : new Uint8Array(d as ArrayBuffer))
 
     this.act.sv.onMessage = (sv, {peerId}) => {
-      this.act.up.send(Y.encodeStateAsUpdate(this.doc, bin(sv)), {target: peerId})
+      this.touchPeer()
+      this.act.up.send(Y.encodeStateAsUpdate(this.doc, bin(sv)), {target: peerId}).catch(() => {})
     }
-    this.act.up.onMessage = up => Y.applyUpdate(this.doc, bin(up), 'remote')
+    this.act.up.onMessage = up => {
+      this.touchPeer()
+      Y.applyUpdate(this.doc, bin(up), 'remote')
+    }
 
     this.act.media.onReceiveProgress = (p, {metadata}) => {
+      this.touchPeer()
       const id = (metadata as {id?: string})?.id
       if (id) {
         this.transfers.set(id, p)
+        this.transferAt.set(id, Date.now())
         this.bump()
       }
     }
     this.act.media.onMessage = async (data, {metadata}) => {
-      const m = metadata as {id: string; mime: string; name?: string}
-      await putMedia(m.id, new Blob([bin(data) as BlobPart], {type: m.mime}), m.name)
+      this.touchPeer()
+      const m = metadata as {id: string; mime?: string; name?: string | null; size?: number}
+      const bytes = bin(data)
       this.transfers.delete(m.id)
+      this.transferAt.delete(m.id)
       this.requested.delete(m.id)
+      // Reject empty or truncated payloads so corrupt files never overwrite or get stuck locally.
+      if (bytes.byteLength === 0 || (typeof m.size === 'number' && m.size > 0 && bytes.byteLength !== m.size)) {
+        this.bump()
+        this.scheduleNeedCheck(1500)
+        return
+      }
+      await putMedia(m.id, new Blob([bytes as BlobPart], {type: m.mime || ''}), m.name ?? undefined)
       this.bump()
     }
-    this.act.need.onMessage = async ids => {
-      for (const id of ids.slice(0, 200)) await this.pushMedia(id)
+    this.act.need.onMessage = ids => {
+      this.touchPeer()
+      for (const id of ids.slice(0, 200)) this.enqueueSend(id, false)
     }
     this.act.typing.onMessage = t => {
+      this.touchPeer()
       this.peerTyping = t
       clearTimeout(this.typingTimer)
       if (t) this.typingTimer = setTimeout(() => ((this.peerTyping = false), this.bump()), 6000)
       this.bump()
     }
     this.act.presence.onMessage = p => {
+      this.touchPeer()
       this.peerPresence = p
       this.bump()
     }
-    this.act.call.onMessage = msg => this.call.onSignal(msg)
+    this.act.call.onMessage = msg => {
+      this.touchPeer()
+      this.call.onSignal(msg)
+    }
+    this.act.hb.onMessage = msg => {
+      this.touchPeer()
+      if (msg?.t === 'p' && this.peerId) {
+        this.act.hb.send({t: 'a', ts: msg.ts}, {target: this.peerId}).catch(() => {})
+      }
+    }
 
     room.onPeerJoin = peerId => {
       this.peerId = peerId
       this.conn = 'online'
-      this.act.sv.send(Y.encodeStateVector(this.doc), {target: peerId})
-      this.act.presence.send(this.myPresence, {target: peerId})
-      this.scheduleNeedCheck(2500)
+      this.touchPeer()
+      this.resetTransferState()
+      this.act.sv.send(Y.encodeStateVector(this.doc), {target: peerId}).catch(() => {})
+      this.act.presence.send(this.myPresence, {target: peerId}).catch(() => {})
+      this.scheduleNeedCheck(1200)
+      clearInterval(this.retryTimer)
+      this.retryTimer = setInterval(() => this.sweepAndRetryMedia(), 15_000)
       this.bump()
     }
     room.onPeerLeave = peerId => {
@@ -222,11 +277,77 @@ export class Space {
       this.peerId = null
       this.peerTyping = false
       this.conn = 'searching'
+      this.resetTransferState()
       this.lastSeen.set(this.peer, Date.now())
       this.call.onPeerLeft()
       this.bump()
     }
     room.onPeerStream = stream => this.call.onRemoteStream(stream)
+
+    clearInterval(this.healthInterval)
+    this.healthInterval = setInterval(() => this.checkHealth('tick'), 25_000)
+  }
+
+  private resetTransferState() {
+    clearTimeout(this.needTimer)
+    clearTimeout(this.hbProbeTimer)
+    this.hbProbeTimer = undefined
+    clearInterval(this.retryTimer)
+    this.retryTimer = undefined
+    this.transfers.clear()
+    this.transferAt.clear()
+    this.requested.clear()
+    this.sendQueue = []
+    this.activeSendId = null
+  }
+
+  private forceReconnect(minCooldownMs: number) {
+    if (Date.now() - this.lastReconnectAt < minCooldownMs) return
+    this.reconnect()
+  }
+
+  private probeOrReconnect() {
+    if (!this.peerId) return
+    const before = this.lastPeerTrafficAt
+    clearTimeout(this.hbProbeTimer)
+    this.hbProbeTimer = setTimeout(() => {
+      if (this.online && this.lastPeerTrafficAt === before) this.forceReconnect(5000)
+    }, 6000)
+    this.act?.hb.send({t: 'p', ts: Date.now()}, {target: this.peerId}).catch(() => this.forceReconnect(2000))
+  }
+
+  /** Keeps carrier NAT mappings alive and recovers zombie WebRTC links or dead relay sockets. */
+  checkHealth(reason: HealthReason = 'tick') {
+    if (this.online && this.peerId) {
+      const idleMs = this.lastPeerTrafficAt > 0 ? Date.now() - this.lastPeerTrafficAt : 0
+      if (reason === 'network' || reason === 'screen' || reason === 'ntfy') {
+        this.probeOrReconnect()
+        return
+      }
+      if (idleMs > 55_000) {
+        this.forceReconnect(20_000)
+        return
+      }
+      this.act?.hb.send({t: 'p', ts: Date.now()}, {target: this.peerId}).catch(() => this.forceReconnect(5000))
+      return
+    }
+
+    let openRelays = 0
+    try {
+      const socks = (getRelaySockets() ?? {}) as Record<string, WebSocket | undefined>
+      openRelays = Object.values(socks).filter(s => s && s.readyState === 1).length
+    } catch {
+      openRelays = 0
+    }
+    const forceReasons = reason === 'network' || reason === 'resume' || reason === 'ntfy' || reason === 'screen'
+    if (forceReasons || openRelays === 0 || Date.now() - this.lastReconnectAt > 120_000) {
+      try {
+        resumeRelayReconnection()
+      } catch {
+        /* ignore */
+      }
+      this.forceReconnect(reason === 'tick' ? 8000 : 2000)
+    }
   }
 
   /** Called when the partner re-paired from a new install (same space, new device id). */
@@ -236,17 +357,27 @@ export class Space {
   }
 
   async disconnect() {
+    clearInterval(this.healthInterval)
+    this.healthInterval = undefined
     const r = this.room
     this.room = null
     this.peerId = null
     this.conn = 'offline'
+    this.resetTransferState()
     await r?.leave()
     this.bump()
   }
 
   async reconnect() {
-    await this.disconnect()
-    await this.connect()
+    if (this.reconnectInFlight) return this.reconnectInFlight
+    this.lastReconnectAt = Date.now()
+    this.reconnectInFlight = (async () => {
+      await this.disconnect()
+      await this.connect()
+    })().finally(() => {
+      this.reconnectInFlight = null
+    })
+    return this.reconnectInFlight
   }
 
   get online() {
@@ -281,41 +412,100 @@ export class Space {
 
   // ---------- media ----------
 
-  private async pushMedia(id: string) {
+  private enqueueSend(id: string, priority = false) {
+    if (!this.peerId || this.activeSendId === id) return
+    const existing = this.sendQueue.indexOf(id)
+    if (existing >= 0) this.sendQueue.splice(existing, 1)
+    if (priority) this.sendQueue.unshift(id)
+    else this.sendQueue.push(id)
+    this.pumpSendQueue()
+  }
+
+  private async pumpSendQueue() {
+    if (this.sendPumping) return
+    this.sendPumping = true
+    try {
+      while (this.peerId && this.sendQueue.length > 0) {
+        const id = this.sendQueue.shift()!
+        await this.pushMediaNow(id)
+      }
+    } finally {
+      this.sendPumping = false
+    }
+  }
+
+  private async pushMediaNow(id: string) {
     if (!this.peerId) return
     const rec = await getMedia(id)
     if (!rec) return
-    const buf = new Uint8Array(await rec.blob.arrayBuffer())
-    await this.act.media
-      .send(buf, {
+    this.activeSendId = id
+    try {
+      const buf = new Uint8Array(await rec.blob.arrayBuffer())
+      this.transfers.set(id, 0)
+      this.transferAt.set(id, Date.now())
+      this.bump()
+      await this.act.media.send(buf, {
         target: this.peerId,
-        metadata: {id, mime: rec.mime, name: rec.name ?? null},
+        metadata: {id, mime: rec.mime || rec.blob.type || 'application/octet-stream', name: rec.name ?? null, size: buf.byteLength},
         onProgress: p => {
           this.transfers.set(id, p)
-          if (p >= 1) this.transfers.delete(id)
+          this.transferAt.set(id, Date.now())
+          if (p >= 1) {
+            this.transfers.delete(id)
+            this.transferAt.delete(id)
+          }
           this.bump()
         }
       })
-      .catch(() => this.transfers.delete(id))
+    } catch {
+      /* failed send is retried when peer requests again */
+    } finally {
+      this.activeSendId = null
+      this.transfers.delete(id)
+      this.transferAt.delete(id)
+      this.bump()
+    }
   }
 
-  /** Stores a blob locally and, if the peer is online, streams it to them. */
+  /** Stores a blob locally and, if the peer is online, queues it for reliable serial delivery. */
   async addMedia(blob: Blob, name?: string) {
     const id = uid(16)
     await putMedia(id, blob, name)
-    this.pushMedia(id)
+    this.enqueueSend(id, true)
     return id
   }
 
   /** Streams an already-stored local blob (e.g. an imported WhatsApp sticker) to the peer when online. */
   shareMedia(id: string) {
-    this.pushMedia(id).catch(() => {})
+    this.enqueueSend(id, true)
+  }
+
+  /** Manually re-request a missing or stalled media blob from the connected peer. */
+  requestMedia(id: string): boolean {
+    if (!this.peerId) return false
+    this.requested.delete(id)
+    if (this.activeSendId !== id) {
+      this.transfers.delete(id)
+      this.transferAt.delete(id)
+    }
+    this.requested.add(id)
+    this.act.need.send([id], {target: this.peerId}).catch(() => {
+      this.requested.delete(id)
+    })
+    setTimeout(() => this.requested.delete(id), 15_000)
+    this.bump()
+    return true
   }
 
   private collectMediaIds() {
     const ids = new Set<string>()
-    for (const m of this.messages) if (m.mediaId && !this.deleted.get(m.id)) ids.add(m.mediaId)
-    for (const d of this.days.values()) if (d.mediaId) ids.add(d.mediaId)
+    // Collect newest-first so recent chat attachments download before historical media.
+    const arr = this.messages.toArray()
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const m = arr[i]
+      if (m.mediaId && !this.deleted.get(m.id)) ids.add(m.mediaId)
+    }
+    for (const d of this.days.values()) for (const mid of dayMediaIds(d)) ids.add(mid)
     for (const p of this.photos.values()) ids.add(p.mediaId)
     for (const s of this.stickers.values()) ids.add(s.mediaId)
     const wp = this.meta.get('wallpaper')
@@ -323,21 +513,43 @@ export class Space {
     return ids
   }
 
-  private scheduleNeedCheck(delay = 1500) {
+  private sweepAndRetryMedia() {
+    if (!this.peerId) return
+    const now = Date.now()
+    let evicted = false
+    for (const [id, at] of this.transferAt.entries()) {
+      if (id !== this.activeSendId && now - at > 25_000) {
+        this.transfers.delete(id)
+        this.transferAt.delete(id)
+        this.requested.delete(id)
+        evicted = true
+      }
+    }
+    if (evicted) this.bump()
+    this.requestMissingMedia()
+  }
+
+  private async requestMissingMedia() {
+    if (!this.peerId) return
+    const missing: string[] = []
+    for (const id of this.collectMediaIds()) {
+      if (missing.length >= 16) break
+      if (this.requested.has(id) || this.transfers.has(id)) continue
+      if (!(await hasMedia(id))) missing.push(id)
+    }
+    if (missing.length && this.peerId) {
+      missing.forEach(id => this.requested.add(id))
+      this.act.need.send(missing, {target: this.peerId}).catch(() => {
+        missing.forEach(id => this.requested.delete(id))
+      })
+      setTimeout(() => missing.forEach(id => this.requested.delete(id)), 15_000)
+    }
+  }
+
+  private scheduleNeedCheck(delay = 1200) {
     clearTimeout(this.needTimer)
-    this.needTimer = setTimeout(async () => {
-      if (!this.peerId) return
-      const missing: string[] = []
-      for (const id of this.collectMediaIds()) {
-        if (this.requested.has(id) || this.transfers.has(id)) continue
-        if (!(await hasMedia(id))) missing.push(id)
-      }
-      if (missing.length) {
-        missing.forEach(id => this.requested.add(id))
-        this.act.need.send(missing, {target: this.peerId}).catch(() => {})
-        // allow re-request later if the transfer never arrives
-        setTimeout(() => missing.forEach(id => this.requested.delete(id)), 60_000)
-      }
+    this.needTimer = setTimeout(() => {
+      this.requestMissingMedia()
     }, delay)
   }
 
@@ -353,9 +565,9 @@ export class Space {
     return msg
   }
 
-  addSticker(mediaId: string, mime: string, label?: string) {
+  addSticker(mediaId: string, mime: string, label?: string, shape?: 'rounded' | 'circle' | 'square') {
     const id = uid()
-    const item: CustomSticker = {id, mediaId, mime, label: label?.trim() || undefined, by: this.me, ts: Date.now()}
+    const item: CustomSticker = {id, mediaId, mime, label: label?.trim() || undefined, shape, by: this.me, ts: Date.now()}
     this.stickers.set(id, item)
     return item
   }

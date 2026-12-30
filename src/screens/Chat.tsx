@@ -1,13 +1,16 @@
 import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {
+  BookmarkPlus,
   Camera,
   Check,
   CheckCheck,
   ChevronDown,
   Copy,
   CornerUpLeft,
+  Download,
   File as FileIcon,
   Image as ImageIcon,
+  ImagePlay,
   Keyboard,
   MapPin,
   MessageCircleHeart,
@@ -17,6 +20,7 @@ import {
   Pause,
   Phone,
   Play,
+  RefreshCw,
   Send,
   Smile,
   Sparkles,
@@ -31,10 +35,11 @@ import {Avatar, Empty, flashEl, MediaImg, Sheet, useFocusTarget, useMediaUrl, Vi
 import {TOUCHES} from '../lib/content'
 import {getMedia} from '../lib/idb'
 import {getPosition} from '../lib/location'
-import {compressImage, compressSticker, pickFiles, saveBlob, VoiceRecorder} from '../lib/media'
+import {compressImage, compressSticker, isGifBlob, pickFiles, saveBlob, VoiceRecorder} from '../lib/media'
 import {toast} from '../lib/notify'
 import {haptic, isAppHidden, onAppVisibility} from '../lib/platform'
 import {nativeBridge} from '../lib/native'
+import {lockState} from '../lib/security'
 import {settings} from '../lib/settings'
 import type {Space} from '../lib/space'
 import {useActiveSpace, useSpaceVersion} from '../lib/spaces'
@@ -52,7 +57,7 @@ const summarizeMsg = (m: Msg, deleted: boolean): string => {
     case 'text':
       return m.text ?? ''
     case 'image':
-      return '📷 Photo'
+      return m.mime === 'image/gif' ? '🎞️ GIF' : '📷 Photo'
     case 'video':
       return '🎬 Video'
     case 'audio':
@@ -159,36 +164,154 @@ const AudioMsg = ({id, dur}: {id: string; dur?: number}) => {
   )
 }
 
-const FileMsg = ({m}: {m: Msg}) => {
+const FileMsg = ({
+  m,
+  online,
+  progress,
+  peerName,
+  onRetry,
+  canAct
+}: {
+  m: Msg
+  online: boolean
+  progress?: number
+  peerName: string
+  onRetry: (id: string) => void
+  canAct: () => boolean
+}) => {
   const url = useMediaUrl(m.mediaId)
+  const [saving, setSaving] = useState(false)
+  const sub = !url
+    ? progress !== undefined
+      ? `Downloading ${Math.round(progress * 100)}%…`
+      : online
+        ? 'Tap to download'
+        : `Waiting for ${peerName}…`
+    : saving
+      ? 'Saving…'
+      : fmtBytes(m.size ?? 0)
+
   return (
-    <a
+    <button
+      type="button"
       className="link-card"
-      href={url ?? undefined}
-      download={m.name}
-      style={{marginTop: 0, minWidth: 200}}
+      style={{marginTop: 0, minWidth: 210, width: '100%', textAlign: 'left', color: 'inherit'}}
       onClick={async e => {
-        if (!nativeBridge || !m.mediaId) return
-        e.preventDefault()
-        const rec = await getMedia(m.mediaId)
-        if (rec && (await saveBlob(rec.blob, m.name ?? rec.name ?? `onepair-${m.id}`))) toast({title: 'Saved'})
+        e.stopPropagation()
+        if (!canAct() || !m.mediaId) return
+        if (!url) {
+          onRetry(m.mediaId)
+          return
+        }
+        if (saving) return
+        setSaving(true)
+        try {
+          const rec = await getMedia(m.mediaId)
+          if (!rec) {
+            onRetry(m.mediaId)
+            return
+          }
+          const typed = new Blob([rec.blob], {type: m.mime || rec.mime || rec.blob.type || 'application/octet-stream'})
+          if (await saveBlob(typed, m.name ?? rec.name ?? `onepair-${m.id}`)) toast({title: 'Saved'})
+        } catch (err) {
+          toast({title: 'Could not save file', body: (err as Error)?.message})
+        } finally {
+          setSaving(false)
+        }
       }}
     >
       <span className="fav">
-        <FileIcon size={16} />
+        {!url ? (
+          progress !== undefined ? (
+            <span className="spinner" style={{width: 15, height: 15}} />
+          ) : online ? (
+            <RefreshCw size={15} aria-hidden="true" />
+          ) : (
+            <FileIcon size={16} aria-hidden="true" />
+          )
+        ) : (
+          <FileIcon size={16} aria-hidden="true" />
+        )}
       </span>
       <span className="grow" style={{minWidth: 0}}>
-        <div className="small ellipsis" style={{fontWeight: 650}}>{m.name}</div>
-        <div className="tiny">{url ? fmtBytes(m.size ?? 0) : 'Waiting for transfer…'}</div>
+        <div className="small ellipsis" style={{fontWeight: 650}}>{m.name || 'File'}</div>
+        <div className="tiny" style={{opacity: 0.85}}>{sub}</div>
       </span>
-    </a>
+      {url && <Download size={16} style={{opacity: 0.78, flexShrink: 0}} aria-hidden="true" />}
+    </button>
   )
 }
 
-const VideoMsg = ({id}: {id: string}) => {
+const MediaRetryBox = ({
+  id,
+  online,
+  progress,
+  onRetry,
+  sticker
+}: {
+  id: string
+  online: boolean
+  progress?: number
+  onRetry: (id: string) => void
+  sticker?: boolean
+}) => (
+  <button
+    type="button"
+    className="file-retry-pill"
+    style={{width: sticker ? 124 : 210, height: sticker ? 124 : 140}}
+    onClick={e => {
+      e.stopPropagation()
+      onRetry(id)
+    }}
+    aria-label={progress !== undefined ? `Downloading ${Math.round(progress * 100)}%` : online ? 'Tap to retry download' : 'Waiting for connection'}
+  >
+    {progress !== undefined ? (
+      <>
+        <span className="spinner" />
+        <span className="tiny tabular">{Math.round(progress * 100)}%</span>
+      </>
+    ) : online ? (
+      <>
+        <RefreshCw size={20} aria-hidden="true" />
+        <span className="tiny">Tap to retry</span>
+      </>
+    ) : (
+      <>
+        <span className="spinner" />
+        <span className="tiny">Waiting…</span>
+      </>
+    )}
+  </button>
+)
+
+const VideoMsg = ({id, online, progress, onRetry}: {id: string; online: boolean; progress?: number; onRetry: (id: string) => void}) => {
   const url = useMediaUrl(id)
-  if (!url) return <div style={{width: 200, height: 140, display: 'grid', placeItems: 'center'}}><div className="spinner" /></div>
+  if (!url) return <MediaRetryBox id={id} online={online} progress={progress} onRetry={onRetry} />
   return <video src={url} controls playsInline preload="metadata" />
+}
+
+const ChatMediaImg = ({
+  id,
+  className,
+  style,
+  online,
+  progress,
+  sticker,
+  onRetry,
+  onClick
+}: {
+  id: string
+  className?: string
+  style?: React.CSSProperties
+  online: boolean
+  progress?: number
+  sticker?: boolean
+  onRetry: (id: string) => void
+  onClick?: () => void
+}) => {
+  const url = useMediaUrl(id)
+  if (!url) return <MediaRetryBox id={id} online={online} progress={progress} onRetry={onRetry} sticker={sticker} />
+  return <img src={url} className={className} style={style} onClick={onClick} alt="" loading="lazy" decoding="async" />
 }
 
 type BubbleProps = {
@@ -204,11 +327,14 @@ type BubbleProps = {
   replyDeleted: boolean
   progress?: number
   seen: boolean
+  online: boolean
   peerName: string
   onLong: (m: Msg) => void
   onReply: (m: Msg) => void
   onJump: (id: string) => void
   onView: (m: Msg) => void
+  onStickerView: (m: Msg) => void
+  onRetry: (id: string) => void
   onReact: (m: Msg) => void
 }
 
@@ -225,11 +351,14 @@ const Bubble = memo(function Bubble({
   replyDeleted,
   progress,
   seen,
+  online,
   peerName,
   onLong,
   onReply,
   onJump,
   onView,
+  onStickerView,
+  onRetry,
   onReact
 }: BubbleProps) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -451,22 +580,56 @@ const Bubble = memo(function Bubble({
   let body: React.ReactNode
   if (deleted) body = <i style={{opacity: 0.65}}>Message deleted</i>
   else if (isCustomSticker) {
-    body = <MediaImg id={m.mediaId!} className="sticker-img" onClick={() => safeView(m)} />
+    body = (
+      <ChatMediaImg
+        id={m.mediaId!}
+        className={cx('sticker-img', m.stickerShape && `stk-shape-${m.stickerShape}`)}
+        online={online}
+        progress={progress}
+        sticker
+        onRetry={onRetry}
+        onClick={() => {
+          if (Date.now() - justSwipedRef.current < 280) return
+          onStickerView(m)
+        }}
+      />
+    )
   } else if (isPackSticker) {
     body = <PackSticker id={m.text!.slice(5)} size={136} />
   } else
     switch (m.kind) {
       case 'image':
-        body = <MediaImg id={m.mediaId!} style={m.w && m.h ? {aspectRatio: `${m.w}/${m.h}`, maxWidth: 260} : {maxWidth: 260}} onClick={() => safeView(m)} />
+        body = (
+          <span className="gif-wrap">
+            {m.mime === 'image/gif' && <span className="gif-badge">GIF</span>}
+            <ChatMediaImg
+              id={m.mediaId!}
+              style={m.w && m.h ? {aspectRatio: `${m.w}/${m.h}`, maxWidth: 260} : {maxWidth: 260}}
+              online={online}
+              progress={progress}
+              onRetry={onRetry}
+              onClick={() => safeView(m)}
+            />
+          </span>
+        )
         break
       case 'video':
-        body = <VideoMsg id={m.mediaId!} />
+        body = <VideoMsg id={m.mediaId!} online={online} progress={progress} onRetry={onRetry} />
         break
       case 'audio':
         body = <AudioMsg id={m.mediaId!} dur={m.dur} />
         break
       case 'file':
-        body = <FileMsg m={m} />
+        body = (
+          <FileMsg
+            m={m}
+            online={online}
+            progress={progress}
+            peerName={peerName}
+            onRetry={onRetry}
+            canAct={() => Date.now() - justSwipedRef.current >= 280}
+          />
+        )
         break
       case 'location':
         body = (
@@ -624,9 +787,15 @@ const Composer = ({
         const id = await space.addMedia(f, f.name)
         space.addMessage({kind: 'video', mediaId: id, mime: f.type, size: f.size, replyTo: reply?.id})
       } else {
+        const gif = await isGifBlob(f)
+        if (gif && f.size > 25 * 1024 * 1024) {
+          toast({title: 'GIF too large', body: 'Max 25 MB'})
+          continue
+        }
         const {blob, w, h} = await compressImage(f)
-        const id = await space.addMedia(blob)
-        space.addMessage({kind: 'image', mediaId: id, mime: blob.type, w, h, replyTo: reply?.id})
+        const mime = blob.type || (gif ? 'image/gif' : 'image/webp')
+        const id = await space.addMedia(blob, f.name || (gif ? 'animation.gif' : 'photo.webp'))
+        space.addMessage({kind: 'image', mediaId: id, mime, name: f.name || (gif ? 'animation.gif' : undefined), size: blob.size, w, h, replyTo: reply?.id})
       }
     }
     clearReply()
@@ -668,7 +837,7 @@ const Composer = ({
   }
 
   const sendCustomSticker = (item: CustomSticker) => {
-    space.addMessage({kind: 'sticker', mediaId: item.mediaId, mime: item.mime, name: item.label, replyTo: reply?.id})
+    space.addMessage({kind: 'sticker', mediaId: item.mediaId, mime: item.mime, name: item.label, stickerShape: item.shape, replyTo: reply?.id})
     recordRecentSticker(`custom:${item.id}`)
     clearReply()
     haptic('light')
@@ -726,6 +895,9 @@ const Composer = ({
         <div className="composer-extra">
           <button type="button" onClick={async () => sendImages(await pickFiles('image/*,video/*', true))}>
             <span className="ico"><ImageIcon size={21} /></span>Gallery
+          </button>
+          <button type="button" onClick={async () => sendImages(await pickFiles('image/gif,.gif', true))}>
+            <span className="ico"><ImagePlay size={21} /></span>GIF
           </button>
           <button type="button" onClick={async () => sendImages(await pickFiles('image/*', false, 'environment'))}>
             <span className="ico"><Camera size={21} /></span>Camera
@@ -793,10 +965,18 @@ const Composer = ({
                   }
                 }}
                 onPaste={e => {
-                  const files = Array.from(e.clipboardData.files).filter(f => f.type.startsWith('image'))
-                  if (files.length) {
+                  const picked: File[] = Array.from(e.clipboardData.files).filter(f => f.type.startsWith('image'))
+                  if (!picked.length && e.clipboardData.items) {
+                    for (const it of Array.from(e.clipboardData.items)) {
+                      if (it.kind === 'file' && it.type.startsWith('image')) {
+                        const f = it.getAsFile()
+                        if (f) picked.push(f)
+                      }
+                    }
+                  }
+                  if (picked.length) {
                     e.preventDefault()
-                    sendImages(files)
+                    sendImages(picked)
                   }
                 }}
                 style={{height: Math.min(132, 42 + Math.max(0, text.split('\n').length - 1) * 20)}}
@@ -843,6 +1023,7 @@ export default function Chat() {
   const [action, setAction] = useState<Msg | null>(null)
   const [reply, setReply] = useState<Msg | null>(null)
   const [view, setView] = useState<Msg | null>(null)
+  const [stickerView, setStickerView] = useState<Msg | null>(null)
   const [makerOpen, setMakerOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [showJumpBottom, setShowJumpBottom] = useState(false)
@@ -901,12 +1082,17 @@ export default function Chat() {
   useEffect(() => {
     if (!space) return
     const seen = () => {
-      if (isAppHidden()) return
+      if (isAppHidden() || (lockState.get().locked && settings.get().lockMode !== 'off')) return
       space.markRead()
-      nativeBridge?.clearMessages().catch(() => {})
+      nativeBridge?.clearMessages({pairId: space.pair.id}).catch(() => {})
     }
     seen()
-    return onAppVisibility(h => !h && seen())
+    const offVis = onAppVisibility(h => !h && seen())
+    const offLock = lockState.subscribe(seen)
+    return () => {
+      offVis()
+      offLock()
+    }
   }, [space, v])
 
   // Deep link from a notification/toast or Memory Calendar: load enough history, scroll to the message and highlight it.
@@ -936,6 +1122,11 @@ export default function Chat() {
   const lastMine = [...visible].reverse().find(m => m.from === space.me && m.kind !== 'touch' && m.kind !== 'call')
   const lastSeen = space.lastSeen.get(space.peer)
   const opaqueTheme = theme !== 'glass' && theme !== 'aurora'
+
+  const retryMedia = (id: string) => {
+    if (space.requestMedia(id)) toast({title: 'Requesting file…'})
+    else toast({title: `${peer.name} is offline`, body: 'Will download automatically once connected'})
+  }
 
   const onScroll = () => {
     const el = bodyRef.current!
@@ -976,11 +1167,14 @@ export default function Chat() {
         replyDeleted={!!(replyMsg && space.deleted.get(replyMsg.id))}
         progress={m.mediaId ? space.transfers.get(m.mediaId) : undefined}
         seen={m.from === space.me && peerRead >= m.ts}
+        online={space.online}
         peerName={peer.name}
         onLong={setAction}
         onReply={startReply}
         onJump={jumpTo}
         onView={setView}
+        onStickerView={setStickerView}
+        onRetry={retryMedia}
         onReact={mm => (haptic('light'), space.react(mm.id, '❤️'))}
       />
     )
@@ -990,20 +1184,52 @@ export default function Chat() {
   const status = space.peerTyping ? 'typing…' : space.online ? 'online' : lastSeen ? `last seen ${fmtAgo(lastSeen)}` : space.conn === 'searching' ? 'connecting…' : 'offline'
   const myActReact = action ? space.reactions.get(action.id)?.[space.me] : undefined
   const alreadySavedSticker = !!(action?.mediaId && [...space.stickers.values()].some(s => s.mediaId === action.mediaId))
+  const savedStickerEntry = stickerView?.mediaId ? [...space.stickers.values()].find(s => s.mediaId === stickerView.mediaId) : undefined
 
-  const saveActionToStickers = async () => {
-    if (!action?.mediaId) return
-    const rec = await getMedia(action.mediaId)
-    setAction(null)
+  const saveBlobFromMsg = async (msg: Msg) => {
+    if (!msg.mediaId) return
+    const rec = await getMedia(msg.mediaId)
     if (!rec) return toast({title: 'Media not downloaded yet'})
-    if (action.kind === 'sticker') {
-      space.addSticker(action.mediaId, action.mime || rec.mime || 'image/webp', action.name)
-      toast({title: 'Added to your stickers'})
-    } else {
-      const {blob} = await compressSticker(rec.blob, {shape: 'rounded'})
-      const id = await space.addMedia(blob, 'sticker')
-      space.addSticker(id, blob.type || 'image/webp')
-      toast({title: 'Saved as a sticker'})
+    try {
+      const typed = new Blob([rec.blob], {type: msg.mime || rec.mime || rec.blob.type || 'application/octet-stream'})
+      if (await saveBlob(typed, msg.name ?? rec.name ?? `onepair-${msg.id}`)) toast({title: 'Saved'})
+    } catch (err) {
+      toast({title: 'Could not save file', body: (err as Error)?.message})
+    }
+  }
+
+  const saveMsgToStickers = async (msg: Msg, sendNow = false) => {
+    if (!msg.mediaId) return
+    const rec = await getMedia(msg.mediaId)
+    if (!rec) return toast({title: 'Media not downloaded yet'})
+    try {
+      if (msg.kind === 'sticker') {
+        const existing = [...space.stickers.values()].find(s => s.mediaId === msg.mediaId)
+        const item = existing ?? space.addSticker(msg.mediaId, msg.mime || rec.mime || 'image/webp', msg.name, msg.stickerShape)
+        if (!existing) toast({title: 'Saved to your stickers', body: 'Find it in Smile → Yours'})
+        if (sendNow) {
+          space.shareMedia(item.mediaId)
+          space.addMessage({kind: 'sticker', mediaId: item.mediaId, mime: item.mime, name: item.label, stickerShape: item.shape, replyTo: reply?.id})
+          recordRecentSticker(`custom:${item.id}`)
+          setReply(null)
+          haptic('light')
+        }
+      } else {
+        const gif = (msg.mime || rec.mime || '').includes('gif') || (await isGifBlob(rec.blob))
+        const out = await compressSticker(rec.blob, {shape: 'rounded'})
+        const mime = out.animated ? out.mime : out.blob.type || 'image/webp'
+        const id = await space.addMedia(out.blob, msg.name || (gif ? 'sticker.gif' : 'sticker.webp'))
+        const item = space.addSticker(id, mime, msg.name, out.animated ? 'rounded' : undefined)
+        toast({title: out.animated ? 'GIF saved as animated sticker' : 'Saved as a sticker', body: 'Find it in Smile → Yours'})
+        if (sendNow) {
+          space.addMessage({kind: 'sticker', mediaId: item.mediaId, mime: item.mime, name: item.label, stickerShape: item.shape, replyTo: reply?.id})
+          recordRecentSticker(`custom:${item.id}`)
+          setReply(null)
+          haptic('light')
+        }
+      }
+    } catch (err) {
+      toast({title: 'Could not save sticker', body: (err as Error)?.message})
     }
   }
 
@@ -1110,8 +1336,13 @@ export default function Chat() {
               </button>
             )}
             {(action.kind === 'image' || action.kind === 'sticker') && action.mediaId && !space.deleted.get(action.id) && !alreadySavedSticker && (
-              <button type="button" className="list-row" onClick={saveActionToStickers}>
-                <span className="ico"><Sparkles size={18} /></span>Save to stickers
+              <button type="button" className="list-row" onClick={() => (saveMsgToStickers(action), setAction(null))}>
+                <span className="ico"><Sparkles size={18} /></span>
+                {action.kind === 'image' && action.mime === 'image/gif'
+                  ? 'Convert GIF to sticker'
+                  : action.kind === 'sticker'
+                    ? 'Save to stickers'
+                    : 'Save as sticker'}
               </button>
             )}
             {action.mediaId && (
@@ -1119,12 +1350,12 @@ export default function Chat() {
                 type="button"
                 className="list-row"
                 onClick={async () => {
-                  const rec = await getMedia(action.mediaId!)
+                  const target = action
                   setAction(null)
-                  if (rec && (await saveBlob(rec.blob, rec.name ?? `onepair-${action.id}`))) toast({title: 'Saved'})
+                  await saveBlobFromMsg(target)
                 }}
               >
-                <span className="ico"><FileIcon size={18} /></span>Save to device
+                <span className="ico"><Download size={18} /></span>Save to device
               </button>
             )}
             {action.from === space.me && !space.deleted.get(action.id) && (
@@ -1139,6 +1370,89 @@ export default function Chat() {
         )}
       </Sheet>
 
+      <Sheet open={!!stickerView} onClose={() => setStickerView(null)} title="Sticker">
+        {stickerView?.mediaId && (
+          <div className="col" style={{gap: 14}}>
+            <div className="sticker-preview-stage">
+              {stickerView.mime === 'image/gif' && <span className="gif-badge preview">Animated GIF</span>}
+              <MediaImg
+                id={stickerView.mediaId}
+                className={cx(stickerView.stickerShape && `stk-shape-${stickerView.stickerShape}`)}
+              />
+            </div>
+            <div className="center">
+              <div className="small" style={{fontWeight: 650}}>
+                {stickerView.name || 'Shared sticker'}
+              </div>
+              <div className="tiny muted">
+                {stickerView.from === space.me ? 'Sent by you' : `From ${peer.name}`}
+              </div>
+            </div>
+
+            {savedStickerEntry ? (
+              <div className="col" style={{gap: 8}}>
+                <div className="card tight flat center small row" style={{justifyContent: 'center', gap: 6, background: 'var(--accent-soft)', color: 'var(--accent-fg)', borderColor: 'var(--accent-border)'}}>
+                  <Check size={16} aria-hidden="true" /> Saved in Yours
+                </div>
+                <button
+                  type="button"
+                  className="btn sm ghost block"
+                  style={{color: 'var(--bad)'}}
+                  onClick={() => (space.removeSticker(savedStickerEntry.id), toast({title: 'Removed from Yours'}))}
+                >
+                  <Trash2 size={15} aria-hidden="true" /> Remove from Yours
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="btn block" onClick={() => saveMsgToStickers(stickerView)}>
+                <BookmarkPlus size={17} aria-hidden="true" /> Save to my stickers
+              </button>
+            )}
+
+            <div className="row" style={{gap: 8}}>
+              <button
+                type="button"
+                className="btn sm ghost grow"
+                onClick={() => {
+                  const sv = stickerView
+                  setStickerView(null)
+                  if (!sv.mediaId) return
+                  space.shareMedia(sv.mediaId)
+                  space.addMessage({kind: 'sticker', mediaId: sv.mediaId, mime: sv.mime, name: sv.name, stickerShape: sv.stickerShape, replyTo: reply?.id})
+                  if (savedStickerEntry) recordRecentSticker(`custom:${savedStickerEntry.id}`)
+                  setReply(null)
+                  haptic('light')
+                }}
+              >
+                <Send size={14} aria-hidden="true" /> Send again
+              </button>
+              <button
+                type="button"
+                className="btn sm ghost grow"
+                onClick={() => {
+                  const sv = stickerView
+                  setStickerView(null)
+                  startReply(sv)
+                }}
+              >
+                <CornerUpLeft size={14} aria-hidden="true" /> Reply
+              </button>
+              <button
+                type="button"
+                className="btn sm ghost grow"
+                onClick={async () => {
+                  const sv = stickerView
+                  setStickerView(null)
+                  await saveBlobFromMsg(sv)
+                }}
+              >
+                <Download size={14} aria-hidden="true" /> Save file
+              </button>
+            </div>
+          </div>
+        )}
+      </Sheet>
+
       <StickerMakerSheet
         open={makerOpen}
         onClose={() => setMakerOpen(false)}
@@ -1146,7 +1460,7 @@ export default function Chat() {
         space={space}
         onCreated={(item, sendNow) => {
           if (sendNow) {
-            space.addMessage({kind: 'sticker', mediaId: item.mediaId, mime: item.mime, name: item.label, replyTo: reply?.id})
+            space.addMessage({kind: 'sticker', mediaId: item.mediaId, mime: item.mime, name: item.label, stickerShape: item.shape, replyTo: reply?.id})
             recordRecentSticker(`custom:${item.id}`)
             setReply(null)
             haptic('light')
@@ -1156,7 +1470,41 @@ export default function Chat() {
 
       <WhatsAppImportSheet open={importOpen} onClose={() => setImportOpen(false)} />
 
-      {view?.mediaId && <Viewer id={view.mediaId} mime={view.mime} onClose={() => setView(null)} />}
+      {view?.mediaId && (
+        <Viewer
+          id={view.mediaId}
+          mime={view.mime}
+          onClose={() => setView(null)}
+          actions={
+            <>
+              {view.kind === 'image' && (
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  onClick={async () => {
+                    const target = view
+                    setView(null)
+                    await saveMsgToStickers(target)
+                  }}
+                >
+                  <Sparkles size={15} aria-hidden="true" />
+                  {view.mime === 'image/gif' ? 'Convert GIF to sticker' : 'Save as sticker'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn sm"
+                onClick={async () => {
+                  const target = view
+                  await saveBlobFromMsg(target)
+                }}
+              >
+                <Download size={15} aria-hidden="true" /> Save
+              </button>
+            </>
+          }
+        />
+      )}
     </div>
   )
 }

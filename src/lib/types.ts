@@ -18,6 +18,7 @@ export type Msg = {
   lat?: number
   lng?: number
   replyTo?: string
+  stickerShape?: 'rounded' | 'circle' | 'square'
   call?: {video: boolean; dur: number; missed: boolean}
 }
 
@@ -32,6 +33,7 @@ export type SpecialDay = {
   emoji: string
   note?: string
   mediaId?: string
+  mediaIds?: string[]
   by: string
   ts: number
 }
@@ -81,6 +83,7 @@ export type CustomSticker = {
   mediaId: string
   mime: string
   label?: string
+  shape?: 'rounded' | 'circle' | 'square'
   by: string
   ts: number
 }

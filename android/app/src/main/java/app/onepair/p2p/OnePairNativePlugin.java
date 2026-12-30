@@ -1,6 +1,8 @@
 package app.onepair.p2p;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -11,14 +13,18 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.UriPermission;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.service.notification.StatusBarNotification;
 import android.util.Base64;
 
 import androidx.activity.result.ActivityResult;
@@ -38,6 +44,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -48,36 +55,133 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Native glue for things the web layer can't do well on Android:
- *  • instant notifications (LocalNotifications routes "now" through AlarmManager → up to a minute late)
+ *  • instant MessagingStyle notifications with group summary & WakeLock burst
  *  • a ringing, full-screen incoming-call notification with Answer / Decline
- *  • the keep-alive foreground service and battery-optimisation exemption
+ *  • authoritative visibility/screen-off/lock-screen tracking & keep-alive ticks
+ *  • the keep-alive foreground service, native ntfy SSE config & battery-optimisation exemption
  *  • saving files (backups, chat attachments) through the system "Save as" picker
  *  • persisted SAF folder picker & batched reader for bulk-importing WhatsApp stickers
  */
 @CapacitorPlugin(name = "OnePairNative")
 public class OnePairNativePlugin extends Plugin {
-    static final String CH_MESSAGES = "messages";
+    static final String CH_MESSAGES = "messages_v2";
+    static final String CH_MESSAGES_LEGACY = "messages";
     static final String CH_CALLS = "calls_v1";
+    static final String GROUP_MESSAGES = "onepair-messages";
+    static final int SUMMARY_ID = 2999;
     static final int CALL_ID = 7000;
     static final String ACTION_DECLINE = "app.onepair.p2p.CALL_DECLINE";
     static final String EXTRA_CALL_ACTION = "onepair_call_action";
     static final String EXTRA_ROUTE = "onepair_route";
-    private static final String PREFS_NAME = "onepair_native_prefs";
+    static final String PREFS_NAME = "onepair_native_prefs";
+    static final String KEY_KEEP_ALIVE = "bg_keep_alive";
+    static final String KEY_NTFY_ENABLED = "bg_ntfy_enabled";
+    static final String KEY_NTFY_SERVER = "bg_ntfy_server";
+    static final String KEY_NTFY_TOPICS = "bg_ntfy_topics";
     private static final String KEY_STICKER_FOLDERS = "sticker_folders";
     private static final long MAX_STICKER_BYTES = 2_500_000L;
+    private static final int MAX_PAIR_LINES = 8;
+
+    private static final class MsgLine {
+        final String sender;
+        final String text;
+        final long ts;
+
+        MsgLine(String sender, String text, long ts) {
+            this.sender = sender;
+            this.text = text;
+            this.ts = ts;
+        }
+    }
 
     private static OnePairNativePlugin instance;
+    private static volatile boolean webAlive = false;
+    private static volatile boolean activityResumed = false;
+    private static volatile boolean lastHidden = false;
+    private static volatile long lastRealNotifyAt = 0L;
+    private static final AtomicInteger nextEventId = new AtomicInteger(4000);
+    private static final ConcurrentHashMap<String, List<MsgLine>> pairLines = new ConcurrentHashMap<>();
+    private static final Handler mainHandler = new Handler(Looper.getMainLooper());
     private static String pendingAction;
     private static String pendingRoute;
+    private final ExecutorService saveExecutor = Executors.newSingleThreadExecutor();
+    private final ConcurrentHashMap<String, Uri> saveUris = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, OutputStream> saveStreams = new ConcurrentHashMap<>();
     private BroadcastReceiver declineReceiver;
+    private BroadcastReceiver screenReceiver;
+
+    static boolean isWebAlive() {
+        return webAlive && instance != null;
+    }
+
+    static boolean isHiddenNow(Context ctx) {
+        return computeHidden(ctx);
+    }
+
+    static long getLastRealNotifyAt() {
+        return lastRealNotifyAt;
+    }
+
+    static void wakePulse(Context ctx, String tag, long ms) {
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            if (pm == null) return;
+            PowerManager.WakeLock wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "onepair:" + tag);
+            wl.setReferenceCounted(false);
+            wl.acquire(ms);
+        } catch (Exception ignored) {
+        }
+    }
+
+    static boolean computeHidden(Context ctx) {
+        if (!activityResumed) return true;
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) return true;
+            KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) return true;
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    static void emitKeepAliveTick(String reason) {
+        OnePairNativePlugin inst = instance;
+        if (inst == null || !webAlive) return;
+        mainHandler.post(() -> {
+            OnePairNativePlugin cur = instance;
+            if (cur == null || !webAlive) return;
+            JSObject data = new JSObject();
+            data.put("reason", reason);
+            cur.notifyListeners("keepAliveTick", data, false);
+        });
+    }
+
+    private void emitVisibility() {
+        boolean hidden = computeHidden(getContext());
+        if (hidden == lastHidden) return;
+        lastHidden = hidden;
+        mainHandler.post(() -> {
+            JSObject data = new JSObject();
+            data.put("hidden", hidden);
+            notifyListeners("visibilityChanged", data, false);
+        });
+    }
 
     @Override
     public void load() {
         instance = this;
+        webAlive = true;
         createChannels(getContext());
+        lastHidden = computeHidden(getContext());
         declineReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent i) {
@@ -86,6 +190,21 @@ public class OnePairNativePlugin extends Plugin {
             }
         };
         ContextCompat.registerReceiver(getContext(), declineReceiver, new IntentFilter(ACTION_DECLINE), ContextCompat.RECEIVER_NOT_EXPORTED);
+        screenReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                emitVisibility();
+                String act = i != null ? i.getAction() : null;
+                if (Intent.ACTION_SCREEN_ON.equals(act) || Intent.ACTION_USER_PRESENT.equals(act)) {
+                    emitKeepAliveTick("screen");
+                }
+            }
+        };
+        IntentFilter screenFilter = new IntentFilter();
+        screenFilter.addAction(Intent.ACTION_SCREEN_OFF);
+        screenFilter.addAction(Intent.ACTION_SCREEN_ON);
+        screenFilter.addAction(Intent.ACTION_USER_PRESENT);
+        ContextCompat.registerReceiver(getContext(), screenReceiver, screenFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
         if (pendingAction != null) {
             emitCallAction(pendingAction);
             pendingAction = null;
@@ -97,9 +216,36 @@ public class OnePairNativePlugin extends Plugin {
     }
 
     @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        activityResumed = true;
+        emitVisibility();
+    }
+
+    @Override
+    protected void handleOnPause() {
+        super.handleOnPause();
+        activityResumed = false;
+        emitVisibility();
+    }
+
+    @Override
+    protected void handleOnStop() {
+        super.handleOnStop();
+        activityResumed = false;
+        emitVisibility();
+    }
+
+    @Override
     protected void handleOnDestroy() {
+        webAlive = false;
+        activityResumed = false;
         try {
-            getContext().unregisterReceiver(declineReceiver);
+            if (declineReceiver != null) getContext().unregisterReceiver(declineReceiver);
+        } catch (Exception ignored) {
+        }
+        try {
+            if (screenReceiver != null) getContext().unregisterReceiver(screenReceiver);
         } catch (Exception ignored) {
         }
         if (instance == this) instance = null;
@@ -108,10 +254,26 @@ public class OnePairNativePlugin extends Plugin {
     static void createChannels(Context ctx) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        try {
+            if (nm.getNotificationChannel(CH_MESSAGES_LEGACY) != null) {
+                nm.deleteNotificationChannel(CH_MESSAGES_LEGACY);
+            }
+        } catch (Exception ignored) {
+        }
         if (nm.getNotificationChannel(CH_MESSAGES) == null) {
-            NotificationChannel m = new NotificationChannel(CH_MESSAGES, "Messages & touches", NotificationManager.IMPORTANCE_HIGH);
-            m.setDescription("New messages, touches and missed calls from your pair");
+            NotificationChannel m = new NotificationChannel(CH_MESSAGES, "Messages & alerts", NotificationManager.IMPORTANCE_HIGH);
+            m.setDescription("New messages, touches, activity alerts and missed calls from your pair");
+            Uri sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            m.setSound(sound, new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build());
             m.enableVibration(true);
+            m.setVibrationPattern(new long[]{0, 220, 120, 220});
+            m.enableLights(true);
+            m.setLightColor(0xFF6B3FA0);
+            m.setShowBadge(true);
             m.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
             nm.createNotificationChannel(m);
         }
@@ -129,6 +291,19 @@ public class OnePairNativePlugin extends Plugin {
             nm.createNotificationChannel(c);
         }
         KeepAliveService.ensureChannel(ctx);
+    }
+
+    static boolean hasPostNotificationsPermission(Context ctx) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
+    }
+
+    private static boolean isChannelEnabled(NotificationManager nm, String channelId) {
+        if (Build.VERSION.SDK_INT < 26 || nm == null) return true;
+        NotificationChannel ch = nm.getNotificationChannel(channelId);
+        return ch == null || ch.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
 
     /** Called by MainActivity for launches/new intents (Answer action, full-screen call intent). */
@@ -167,11 +342,10 @@ public class OnePairNativePlugin extends Plugin {
     }
 
     private PendingIntent activityIntent(int req, String callAction) {
-        return activityIntent(req, callAction, null);
+        return activityIntentStatic(getContext(), req, callAction, null);
     }
 
-    private PendingIntent activityIntent(int req, String callAction, String route) {
-        Context ctx = getContext();
+    static PendingIntent activityIntentStatic(Context ctx, int req, String callAction, String route) {
         Intent i = new Intent(ctx, MainActivity.class);
         i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if (callAction != null) i.putExtra(EXTRA_CALL_ACTION, callAction);
@@ -179,34 +353,179 @@ public class OnePairNativePlugin extends Plugin {
         return PendingIntent.getActivity(ctx, req, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
+    private static int pairNotificationId(String pairId) {
+        return 3000 + ((pairId.hashCode() & 0x7fffffff) % 1000);
+    }
+
+    private static String checkCanPostReason(Context ctx) {
+        if (!hasPostNotificationsPermission(ctx)) return "permission";
+        if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return "disabled";
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+            if (!isChannelEnabled(nm, CH_MESSAGES)) return "channel_muted";
+        }
+        return null;
+    }
+
+    private static void updateGroupSummary(Context ctx) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        try {
+            NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+            if (nm == null) return;
+            int count = 0;
+            for (StatusBarNotification sbn : nm.getActiveNotifications()) {
+                int id = sbn.getId();
+                if (CH_MESSAGES.equals(sbn.getNotification().getChannelId())
+                    && id != SUMMARY_ID
+                    && id != KeepAliveService.CLOSED_ID) {
+                    count++;
+                }
+            }
+            if (count >= 2) {
+                Notification summary = new NotificationCompat.Builder(ctx, CH_MESSAGES)
+                    .setSmallIcon(R.drawable.ic_stat_heart)
+                    .setColor(0xFF6B3FA0)
+                    .setContentTitle("OnePair")
+                    .setContentText(count + " new notifications")
+                    .setGroup(GROUP_MESSAGES)
+                    .setGroupSummary(true)
+                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setContentIntent(activityIntentStatic(ctx, SUMMARY_ID, null, null))
+                    .build();
+                NotificationManagerCompat.from(ctx).notify(SUMMARY_ID, summary);
+            } else {
+                nm.cancel(SUMMARY_ID);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    static String postAlert(Context ctx, String title, String body, String route, String pairId, String sender, String kind, long ts, int explicitId, boolean recordReal) {
+        createChannels(ctx);
+        String blocked = checkCanPostReason(ctx);
+        if (blocked != null) return blocked;
+
+        wakePulse(ctx, "alert", 3000L);
+        String safeTitle = (title == null || title.isEmpty()) ? "OnePair" : title;
+        String safeBody = body == null ? "" : body;
+        long msgTs = ts > 0 ? ts : System.currentTimeMillis();
+
+        Notification publicVersion = new NotificationCompat.Builder(ctx, CH_MESSAGES)
+            .setSmallIcon(R.drawable.ic_stat_heart)
+            .setColor(0xFF6B3FA0)
+            .setContentTitle("OnePair")
+            .setContentText("New message")
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build();
+
+        try {
+            int nid;
+            NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CH_MESSAGES)
+                .setSmallIcon(R.drawable.ic_stat_heart)
+                .setColor(0xFF6B3FA0)
+                .setContentTitle(safeTitle)
+                .setContentText(safeBody)
+                .setWhen(msgTs)
+                .setShowWhen(true)
+                .setOnlyAlertOnce(false)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion)
+                .setGroup(GROUP_MESSAGES)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN);
+
+            if ("message".equals(kind) && pairId != null && !pairId.isEmpty()) {
+                nid = pairNotificationId(pairId);
+                String who = (sender == null || sender.isEmpty()) ? safeTitle : sender;
+                List<MsgLine> lines;
+                synchronized (pairLines) {
+                    lines = pairLines.get(pairId);
+                    if (lines == null) {
+                        lines = new ArrayList<>();
+                        pairLines.put(pairId, lines);
+                    }
+                    lines.add(new MsgLine(who, safeBody, msgTs));
+                    while (lines.size() > MAX_PAIR_LINES) lines.remove(0);
+                    lines = new ArrayList<>(lines);
+                }
+                Person me = new Person.Builder().setName("You").setKey("me").build();
+                Person peerPerson = new Person.Builder().setName(who).setKey(pairId).build();
+                NotificationCompat.MessagingStyle style = new NotificationCompat.MessagingStyle(me);
+                for (MsgLine line : lines) {
+                    style.addMessage(line.text, line.ts, peerPerson);
+                }
+                b.setStyle(style);
+            } else {
+                nid = explicitId >= 2000 ? explicitId : 4000 + ((nextEventId.getAndIncrement() & 0x7fffffff) % 2000);
+                b.setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody));
+            }
+            b.setContentIntent(activityIntentStatic(ctx, nid, null, route));
+            NotificationManagerCompat.from(ctx).notify(nid, b.build());
+            if (recordReal) lastRealNotifyAt = System.currentTimeMillis();
+            updateGroupSummary(ctx);
+            return null;
+        } catch (SecurityException e) {
+            return "permission";
+        }
+    }
+
     @PluginMethod
     public void show(PluginCall call) {
         Context ctx = getContext();
+        String title = call.getString("title", "OnePair");
         String body = call.getString("body", "");
-        int id = call.getInt("id", (int) (System.currentTimeMillis() % 100000));
-        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CH_MESSAGES)
-            .setSmallIcon(R.drawable.ic_stat_heart)
-            .setColor(0xFF6B3FA0)
-            .setContentTitle(call.getString("title", "OnePair"))
-            .setContentText(body)
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
-            .setAutoCancel(true)
-            .setContentIntent(activityIntent(100 + id, null, call.getString("route")))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setGroup("onepair-messages");
-        try {
-            NotificationManagerCompat.from(ctx).notify(id, b.build());
-            call.resolve();
-        } catch (SecurityException e) {
-            call.reject("Notification permission not granted");
+        String route = call.getString("route", null);
+        String pairId = call.getString("pairId", null);
+        String sender = call.getString("sender", title);
+        String kind = call.getString("kind", "event");
+        Long tsObj = call.getLong("ts", System.currentTimeMillis());
+        long ts = tsObj != null ? tsObj : System.currentTimeMillis();
+        Integer idObj = call.getInt("id", 0);
+        int explicitId = idObj != null ? idObj : 0;
+
+        String err = postAlert(ctx, title, body, route, pairId, sender, kind, ts, explicitId, true);
+        JSObject r = new JSObject();
+        if (err == null) {
+            r.put("shown", true);
+        } else {
+            r.put("shown", false);
+            r.put("reason", err);
         }
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void sendTestNotification(PluginCall call) {
+        String err = postAlert(
+            getContext(),
+            "OnePair test alert",
+            "Notifications are working properly ✓",
+            null,
+            null,
+            "OnePair",
+            "event",
+            System.currentTimeMillis(),
+            5999,
+            false
+        );
+        JSObject r = new JSObject();
+        if (err == null) {
+            r.put("shown", true);
+        } else {
+            r.put("shown", false);
+            r.put("reason", err);
+        }
+        call.resolve(r);
     }
 
     @PluginMethod
     public void showCall(PluginCall call) {
         Context ctx = getContext();
+        wakePulse(ctx, "call", 5000L);
         String name = call.getString("name", "Your pair");
         boolean video = Boolean.TRUE.equals(call.getBoolean("video", false));
 
@@ -238,6 +557,7 @@ public class OnePairNativePlugin extends Plugin {
                 standalone.flags |= Notification.FLAG_INSISTENT;
                 NotificationManagerCompat.from(ctx).notify(CALL_ID, standalone);
             }
+            lastRealNotifyAt = System.currentTimeMillis();
             call.resolve();
         } catch (SecurityException e) {
             call.reject("Notification permission not granted");
@@ -249,15 +569,30 @@ public class OnePairNativePlugin extends Plugin {
         KeepAliveService.stopRinging(ctx);
     }
 
-    /** Chat is on screen: remove message notifications (keeps the service and call notifications). */
+    /** Chat is on screen: remove message notifications for that pair (or all pairs if pairId is omitted). */
     @PluginMethod
     public void clearMessages(PluginCall call) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationManager nm = getContext().getSystemService(NotificationManager.class);
-            for (android.service.notification.StatusBarNotification sbn : nm.getActiveNotifications()) {
-                if (CH_MESSAGES.equals(sbn.getNotification().getChannelId())) nm.cancel(sbn.getTag(), sbn.getId());
+        Context ctx = getContext();
+        String pairId = call.getString("pairId", null);
+        NotificationManager nm = Build.VERSION.SDK_INT >= 26 ? ctx.getSystemService(NotificationManager.class) : null;
+        if (pairId != null && !pairId.isEmpty()) {
+            synchronized (pairLines) {
+                pairLines.remove(pairId);
+            }
+            NotificationManagerCompat.from(ctx).cancel(pairNotificationId(pairId));
+        } else {
+            synchronized (pairLines) {
+                pairLines.clear();
+            }
+            if (nm != null) {
+                for (StatusBarNotification sbn : nm.getActiveNotifications()) {
+                    if (CH_MESSAGES.equals(sbn.getNotification().getChannelId())) {
+                        nm.cancel(sbn.getTag(), sbn.getId());
+                    }
+                }
             }
         }
+        updateGroupSummary(ctx);
         call.resolve();
     }
 
@@ -271,6 +606,97 @@ public class OnePairNativePlugin extends Plugin {
                 a.setTurnScreenOn(false);
             });
         }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void notificationStatus(PluginCall call) {
+        Context ctx = getContext();
+        createChannels(ctx);
+        PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+        NotificationManager nm = Build.VERSION.SDK_INT >= 26 ? ctx.getSystemService(NotificationManager.class) : null;
+        boolean messagesEnabled = true;
+        int messagesImportance = NotificationManagerCompat.IMPORTANCE_HIGH;
+        boolean callsEnabled = true;
+        if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+            NotificationChannel m = nm.getNotificationChannel(CH_MESSAGES);
+            if (m != null) {
+                messagesImportance = m.getImportance();
+                messagesEnabled = messagesImportance != NotificationManager.IMPORTANCE_NONE;
+            }
+            NotificationChannel c = nm.getNotificationChannel(CH_CALLS);
+            if (c != null) {
+                callsEnabled = c.getImportance() != NotificationManager.IMPORTANCE_NONE;
+            }
+        }
+        JSObject r = new JSObject();
+        r.put("permissionGranted", hasPostNotificationsPermission(ctx));
+        r.put("notificationsEnabled", NotificationManagerCompat.from(ctx).areNotificationsEnabled());
+        r.put("messagesEnabled", messagesEnabled);
+        r.put("messagesImportance", messagesImportance);
+        r.put("callsEnabled", callsEnabled);
+        r.put("serviceRunning", KeepAliveService.running);
+        r.put("unrestrictedBattery", pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName()));
+        r.put("hidden", computeHidden(ctx));
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void openNotificationSettings(PluginCall call) {
+        Context ctx = getContext();
+        try {
+            Intent i;
+            if (Build.VERSION.SDK_INT >= 26) {
+                i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName());
+            } else {
+                i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.getPackageName()));
+            }
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+        } catch (Exception e) {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getVisibility(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("hidden", computeHidden(getContext()));
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void configureBackground(PluginCall call) {
+        boolean keepAlive = Boolean.TRUE.equals(call.getBoolean("keepAlive", true));
+        boolean ntfyEnabled = Boolean.TRUE.equals(call.getBoolean("ntfyEnabled", false));
+        String ntfyServer = call.getString("ntfyServer", "https://ntfy.sh");
+        JSArray topicsArr = call.getArray("ntfyTopics", new JSArray());
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < topicsArr.length(); i++) {
+            String t = topicsArr.optString(i, "").trim();
+            if (t.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(t);
+        }
+        prefs().edit()
+            .putBoolean(KEY_KEEP_ALIVE, keepAlive)
+            .putBoolean(KEY_NTFY_ENABLED, ntfyEnabled)
+            .putString(KEY_NTFY_SERVER, ntfyServer != null ? ntfyServer.trim() : "https://ntfy.sh")
+            .putString(KEY_NTFY_TOPICS, sb.toString())
+            .apply();
+        KeepAliveService.reconfigure(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void updateKeepAliveStatus(PluginCall call) {
+        String title = call.getString("title", "OnePair is reachable");
+        String text = call.getString("text", "Listening for messages and calls");
+        KeepAliveService.updateStatus(getContext(), title, text);
         call.resolve();
     }
 
@@ -329,6 +755,90 @@ public class OnePairNativePlugin extends Plugin {
                 call.reject("Could not save file: " + e.getMessage());
             }
         }).start();
+    }
+
+    private void closeSaveSession(String id) {
+        saveUris.remove(id);
+        OutputStream os = saveStreams.remove(id);
+        if (os != null) {
+            try {
+                os.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Opens the system "Save as" picker and returns a session id for chunked streaming writes. */
+    @PluginMethod
+    public void startSaveFile(PluginCall call) {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(call.getString("mime", "application/octet-stream"));
+        i.putExtra(Intent.EXTRA_TITLE, call.getString("name", "onepair-file"));
+        startActivityForResult(call, i, "startSaveFileResult");
+    }
+
+    @ActivityCallback
+    private void startSaveFileResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Uri uri = result.getData() != null ? result.getData().getData() : null;
+        JSObject r = new JSObject();
+        if (result.getResultCode() != Activity.RESULT_OK || uri == null) {
+            r.put("saved", false);
+            call.resolve(r);
+            return;
+        }
+        String id = UUID.randomUUID().toString();
+        saveUris.put(id, uri);
+        r.put("saved", true);
+        r.put("id", id);
+        call.resolve(r);
+    }
+
+    /** Writes a base64 chunk to a streaming save session; flushes & closes on done=true, cancels on abort=true. */
+    @PluginMethod
+    public void writeSaveChunk(PluginCall call) {
+        String id = call.getString("id", "");
+        if (id.isEmpty()) {
+            call.reject("Missing save session id");
+            return;
+        }
+        boolean abort = Boolean.TRUE.equals(call.getBoolean("abort", false));
+        boolean done = Boolean.TRUE.equals(call.getBoolean("done", false));
+        String data = call.getString("data", "");
+        saveExecutor.execute(() -> {
+            if (abort) {
+                closeSaveSession(id);
+                JSObject r = new JSObject();
+                r.put("ok", true);
+                call.resolve(r);
+                return;
+            }
+            try {
+                OutputStream os = saveStreams.get(id);
+                if (os == null) {
+                    Uri uri = saveUris.get(id);
+                    if (uri == null) throw new IOException("Save session expired");
+                    OutputStream raw = getContext().getContentResolver().openOutputStream(uri, "wt");
+                    if (raw == null) throw new IOException("Cannot open " + uri);
+                    os = new BufferedOutputStream(raw, 65536);
+                    saveStreams.put(id, os);
+                }
+                if (data != null && !data.isEmpty()) {
+                    os.write(Base64.decode(data, Base64.DEFAULT));
+                }
+                if (done) {
+                    os.flush();
+                    closeSaveSession(id);
+                }
+                JSObject r = new JSObject();
+                r.put("ok", true);
+                call.resolve(r);
+            } catch (Exception e) {
+                closeSaveSession(id);
+                call.reject("Could not save file: " + e.getMessage());
+            }
+        });
     }
 
     @PluginMethod

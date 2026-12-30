@@ -1,11 +1,71 @@
 import {nativeBridge} from './native'
 import {withSystemUi} from './platform'
 
-/** Downscale + re-encode photos before sending: fast transfers, small storage. */
+const isWebpMagic = (b: Uint8Array) =>
+  b.length >= 12 &&
+  b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
+  b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50
+
+const isGifMagic = (b: Uint8Array) =>
+  b.length >= 4 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38
+
+export const isAnimatedWebp = (bytes: Uint8Array): boolean => {
+  if (!isWebpMagic(bytes)) return false
+  const limit = Math.min(bytes.length - 4, 512)
+  for (let i = 12; i < limit; i++) {
+    if (bytes[i] === 0x41 && bytes[i + 1] === 0x4e && bytes[i + 2] === 0x49 && bytes[i + 3] === 0x4d) return true
+  }
+  return false
+}
+
+const loadImageDimensions = async (blob: Blob): Promise<{w: number; h: number}> => {
+  try {
+    const bmp = await createImageBitmap(blob)
+    const out = {w: bmp.width, h: bmp.height}
+    bmp.close()
+    return out
+  } catch {
+    return await new Promise<{w: number; h: number}>((resolve, reject) => {
+      const url = URL.createObjectURL(blob)
+      const img = new Image()
+      img.onload = () => {
+        const w = img.naturalWidth || img.width || 512
+        const h = img.naturalHeight || img.height || 512
+        URL.revokeObjectURL(url)
+        resolve({w, h})
+      }
+      img.onerror = () => {
+        URL.revokeObjectURL(url)
+        reject(new Error('Could not decode image'))
+      }
+      img.src = url
+    })
+  }
+}
+
+/** Reliable GIF detector using MIME type, filename extension, and GIF8 magic bytes. */
+export const isGifBlob = async (blob: Blob): Promise<boolean> => {
+  const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer())
+  if (isGifMagic(head)) return true
+  if (blob.type === 'image/gif') return true
+  if (blob instanceof File && /\.gif$/i.test(blob.name)) return true
+  return false
+}
+
+/** Detect animated GIF or animated WebP payloads so animations are preserved verbatim. */
+export const isAnimatedMediaBlob = async (blob: Blob): Promise<{animated: boolean; mime: string}> => {
+  if (await isGifBlob(blob)) return {animated: true, mime: 'image/gif'}
+  const head = new Uint8Array(await blob.slice(0, 512).arrayBuffer())
+  if (isAnimatedWebp(head)) return {animated: true, mime: 'image/webp'}
+  return {animated: false, mime: blob.type || 'image/webp'}
+}
+
+/** Downscale + re-encode photos before sending; preserves GIFs verbatim so animations keep playing. */
 export const compressImage = async (file: Blob, max = 1600, quality = 0.82): Promise<{blob: Blob; w: number; h: number}> => {
-  if (file.type === 'image/gif') {
-    const bmp = await createImageBitmap(file)
-    return {blob: file, w: bmp.width, h: bmp.height}
+  if (await isGifBlob(file)) {
+    const blob = file.type === 'image/gif' ? file : new Blob([file], {type: 'image/gif'})
+    const {w, h} = await loadImageDimensions(blob)
+    return {blob, w, h}
   }
   const bmp = await createImageBitmap(file)
   const scale = Math.min(1, max / Math.max(bmp.width, bmp.height))
@@ -40,19 +100,25 @@ const encodeCanvas = (canvas: HTMLCanvasElement, quality = 0.88): Promise<Blob> 
     }, 'image/webp', quality)
   })
 
-/** Convert an image/GIF into a 512x512 WhatsApp/Telegram-style sticker with optional cutout shape & caption pill. */
+/** Convert an image/GIF into a WhatsApp/Telegram-style sticker; preserves GIF/animated WebP frames verbatim. */
 export const compressSticker = async (
   file: Blob,
   opts?: {shape?: StickerShape; caption?: string}
-): Promise<{blob: Blob; w: number; h: number}> => {
+): Promise<{blob: Blob; w: number; h: number; animated: boolean; mime: string}> => {
   const shape = opts?.shape ?? 'rounded'
   const caption = opts?.caption?.trim()
-  if (file.type === 'image/gif' && !caption && shape === 'square') {
-    const bmp = await createImageBitmap(file)
-    const out = {blob: file, w: bmp.width, h: bmp.height}
-    bmp.close()
-    return out
+  const anim = await isAnimatedMediaBlob(file)
+  if (anim.animated) {
+    const limit = anim.mime === 'image/gif' ? 5 * 1024 * 1024 : 2.5 * 1024 * 1024
+    if (file.size > limit) {
+      throw new Error(anim.mime === 'image/gif' ? 'GIF is too large for a sticker (max 5 MB)' : 'Animated sticker is too large (max 2.5 MB)')
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    const blob = new Blob([bytes as BlobPart], {type: anim.mime})
+    const {w, h} = await loadImageDimensions(blob)
+    return {blob, w, h, animated: true, mime: anim.mime}
   }
+
   const bmp = await createImageBitmap(file)
   const size = 512
   const pad = 20
@@ -135,7 +201,7 @@ export const compressSticker = async (
   }
 
   const blob = await encodeCanvas(canvas, 0.88)
-  return {blob, w: size, h: size}
+  return {blob, w: size, h: size, animated: false, mime: blob.type || 'image/webp'}
 }
 
 const PALETTES: Record<StickerPalette, [string, string, string]> = {
@@ -227,23 +293,6 @@ export const pickFolderFiles = () =>
       })
   )
 
-const isWebpMagic = (b: Uint8Array) =>
-  b.length >= 12 &&
-  b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
-  b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50
-
-const isGifMagic = (b: Uint8Array) =>
-  b.length >= 4 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38
-
-export const isAnimatedWebp = (bytes: Uint8Array): boolean => {
-  if (!isWebpMagic(bytes)) return false
-  const limit = Math.min(bytes.length - 4, 512)
-  for (let i = 12; i < limit; i++) {
-    if (bytes[i] === 0x41 && bytes[i + 1] === 0x4e && bytes[i + 2] === 0x49 && bytes[i + 3] === 0x4d) return true
-  }
-  return false
-}
-
 /**
  * Normalize an imported WhatsApp/third-party sticker while preserving transparency,
  * animation, and exact silhouettes (never adds an unwanted border around WhatsApp stickers).
@@ -295,6 +344,53 @@ const pickFilesRaw = (accept: string, multiple: boolean, capture?: 'user' | 'env
     input.click()
   })
 
+const EXT_TO_MIME: Record<string, string> = {
+  webp: 'image/webp',
+  gif: 'image/gif',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  ogg: 'audio/ogg',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  pdf: 'application/pdf',
+  zip: 'application/zip',
+  txt: 'text/plain',
+  json: 'application/json'
+}
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'audio/ogg': 'ogg',
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/webm': 'webm',
+  'application/pdf': 'pdf',
+  'application/zip': 'zip',
+  'text/plain': 'txt',
+  'application/json': 'json'
+}
+
+export const inferMimeFromName = (name: string): string => {
+  const m = name.toLowerCase().match(/\.([a-z0-9]+)$/)
+  return (m && EXT_TO_MIME[m[1]]) || 'application/octet-stream'
+}
+
+export const ensureFileExtension = (name: string, mime: string): string => {
+  const clean = (name || 'onepair-file').trim() || 'onepair-file'
+  if (/\.[a-z0-9]{1,8}$/i.test(clean)) return clean
+  const baseMime = mime.split(';')[0].trim().toLowerCase()
+  const ext = MIME_TO_EXT[baseMime]
+  return ext ? `${clean}.${ext}` : clean
+}
+
 const blobToB64 = (blob: Blob) =>
   new Promise<string>((res, rej) => {
     const r = new FileReader()
@@ -303,18 +399,40 @@ const blobToB64 = (blob: Blob) =>
     r.readAsDataURL(blob)
   })
 
-/** Save a file to the device. Android's WebView ignores <a download> for blob: URLs, so go through the native picker there. */
+const SAVE_CHUNK_BYTES = 512 * 1024
+
+/** Save a file to the device. On Android, streams 512 KB chunks through SAF so large files never hit WebView/bridge limits. */
 export const saveBlob = (blob: Blob, name: string): Promise<boolean> =>
   withSystemUi(async () => {
+    const mime = blob.type || inferMimeFromName(name) || 'application/octet-stream'
+    const safeName = ensureFileExtension(name, mime)
     if (nativeBridge) {
-      const {saved} = await nativeBridge.saveFile({name, mime: blob.type || 'application/octet-stream', data: await blobToB64(blob)})
-      return saved
+      const {saved, id} = await nativeBridge.startSaveFile({name: safeName, mime})
+      if (!saved || !id) return false
+      try {
+        if (blob.size === 0) {
+          await nativeBridge.writeSaveChunk({id, data: '', done: true})
+        } else {
+          let offset = 0
+          while (offset < blob.size) {
+            const next = Math.min(blob.size, offset + SAVE_CHUNK_BYTES)
+            const data = await blobToB64(blob.slice(offset, next))
+            await nativeBridge.writeSaveChunk({id, data, done: next >= blob.size})
+            offset = next
+          }
+        }
+        return true
+      } catch (e) {
+        await nativeBridge.writeSaveChunk({id, abort: true}).catch(() => {})
+        throw e
+      }
     }
+    const typed = blob.type ? blob : new Blob([blob], {type: mime})
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = name
+    a.href = URL.createObjectURL(typed)
+    a.download = safeName
     a.click()
-    setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
     return true
   })
 

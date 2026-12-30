@@ -42,6 +42,11 @@ export const onMediaStored = (f: (id: string) => void) => {
 }
 
 export const putMedia = async (id: string, blob: Blob, name?: string) => {
+  const prev = urlCache.get(id)
+  if (prev) {
+    URL.revokeObjectURL(prev)
+    urlCache.delete(id)
+  }
   await idbPut('media', id, {blob, mime: blob.type, name} satisfies MediaRecord)
   stored.forEach(f => f(id))
 }

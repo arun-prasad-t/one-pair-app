@@ -1,5 +1,4 @@
 import {ChevronRight, Image, Info, Link2, ListChecks, Lock, Mail, MapPin, Palette, Plus, Radio, Settings2} from 'lucide-react'
-import {Donate} from '../components/Donate'
 import {Avatar} from '../components/ui'
 import {identity} from '../lib/identity'
 import {push, type Sub} from '../lib/nav'
@@ -62,10 +61,6 @@ export default function More() {
           <Row icon={Plus} title="Add another pair" to="pair" />
           <Row icon={Info} title="About" to="about" />
         </div>
-      </section>
-
-      <section className="section">
-        <Donate />
       </section>
     </main>
   )

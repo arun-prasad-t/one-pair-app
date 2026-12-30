@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react'
+import {useEffect, useMemo, useRef, useState} from 'react'
 import {
   Calendar,
   CalendarDays,
@@ -22,9 +22,10 @@ import {
   Smile,
   Sparkles,
   Trash2,
-  Users
+  Users,
+  X
 } from 'lucide-react'
-import {EmojiPicker, Empty, flashEl, MediaImg, Seg, Sheet, Switch, useFocusTarget, Viewer} from '../components/ui'
+import {EmojiPicker, Empty, flashEl, MediaImg, Seg, Sheet, Switch, useFocusTarget, Viewer, type ViewerItem} from '../components/ui'
 import {
   dayNumberTogether,
   hasActivity,
@@ -35,7 +36,7 @@ import {
   specialEventsForMonth
 } from '../lib/calendar'
 import {TOUCHES} from '../lib/content'
-import {daysTogether, onThisDay, upcoming} from '../lib/days'
+import {dayMediaIds, daysTogether, onThisDay, upcoming} from '../lib/days'
 import type {Mode} from '../lib/identity'
 import {compressImage, pickFiles} from '../lib/media'
 import {openRoute} from '../lib/nav'
@@ -54,6 +55,145 @@ const KINDS: [DayKind, string, string][] = [
 
 const DAY_EMOJI = ['⏳', '🎂', '💞', '📸', '⭐', '✈️', '🎉', '🎄', '🏖️', '🎓', '💍', '🏠', '🎁', '🍰', '🎬', '🎵', '🌹', '🐾', '⚽', '🎮', '🍕', '☕', '🌙', '💜']
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
+const MAX_MEMORY_PHOTOS = 20
+
+/**
+ * Accessible horizontal memory photo carousel (Modern Web Guidance):
+ * CSS scroll-snap track, prev/next buttons before the track, focus redirect on disable,
+ * rAF live dot updates, scrollend (with debounced fallback) polite status announcements.
+ */
+const MemoryPhotos = ({ids, title, onOpen}: {ids: string[]; title: string; onOpen: (index: number) => void}) => {
+  const trackRef = useRef<HTMLDivElement>(null)
+  const prevRef = useRef<HTMLButtonElement>(null)
+  const nextRef = useRef<HTMLButtonElement>(null)
+  const [activeIdx, setActiveIdx] = useState(0)
+  const [status, setStatus] = useState('')
+  const settledRef = useRef(0)
+  const pendingRef = useRef<number | null>(null)
+  const rafRef = useRef(0)
+  const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  const nearestIndex = () => {
+    const el = trackRef.current
+    if (!el || el.clientWidth === 0) return 0
+    return Math.max(0, Math.min(ids.length - 1, Math.round(el.scrollLeft / el.clientWidth)))
+  }
+
+  const settle = () => {
+    const next = nearestIndex()
+    pendingRef.current = null
+    setActiveIdx(next)
+    if (next !== settledRef.current) {
+      settledRef.current = next
+      setStatus(`Photo ${next + 1} of ${ids.length}`)
+    }
+  }
+
+  useEffect(() => {
+    if (ids.length <= 1) return
+    const el = trackRef.current
+    if (!el) return
+    const hasScrollEnd = 'onscrollend' in el
+    const onScroll = () => {
+      if (pendingRef.current === null) {
+        if (!rafRef.current) {
+          rafRef.current = requestAnimationFrame(() => {
+            rafRef.current = 0
+            setActiveIdx(nearestIndex())
+          })
+        }
+      }
+      if (!hasScrollEnd) {
+        clearTimeout(debounceRef.current)
+        debounceRef.current = setTimeout(settle, 140)
+      }
+    }
+    const onScrollEnd = () => settle()
+    el.addEventListener('scroll', onScroll, {passive: true})
+    if (hasScrollEnd) el.addEventListener('scrollend', onScrollEnd)
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      if (hasScrollEnd) el.removeEventListener('scrollend', onScrollEnd)
+      cancelAnimationFrame(rafRef.current)
+      clearTimeout(debounceRef.current)
+    }
+  }, [ids.length])
+
+  const goTo = (target: number) => {
+    const el = trackRef.current
+    const clamped = Math.max(0, Math.min(ids.length - 1, target))
+    if (!el) return
+    pendingRef.current = clamped
+    setActiveIdx(clamped)
+    if (clamped === 0 && document.activeElement === prevRef.current) nextRef.current?.focus()
+    if (clamped === ids.length - 1 && document.activeElement === nextRef.current) prevRef.current?.focus()
+    el.scrollTo({left: clamped * el.clientWidth})
+    if (!('onscrollend' in el)) {
+      clearTimeout(debounceRef.current)
+      debounceRef.current = setTimeout(settle, 300)
+    }
+  }
+
+  if (ids.length === 0) return null
+  if (ids.length === 1) {
+    return (
+      <button type="button" style={{display: 'block', width: '100%', marginTop: 10}} onClick={() => onOpen(0)} aria-label={`View ${title} photo`}>
+        <MediaImg id={ids[0]} className="tl-photo" style={{marginTop: 0}} />
+      </button>
+    )
+  }
+
+  return (
+    <section className="mem-carousel" aria-roledescription="carousel" aria-label={`${title} photos`}>
+      <div className="mem-carousel-controls">
+        <button
+          ref={prevRef}
+          type="button"
+          disabled={activeIdx === 0}
+          onClick={() => goTo((pendingRef.current ?? activeIdx) - 1)}
+          aria-label="Previous photo"
+        >
+          <ChevronLeft size={18} aria-hidden="true" />
+        </button>
+        <button
+          ref={nextRef}
+          type="button"
+          disabled={activeIdx === ids.length - 1}
+          onClick={() => goTo((pendingRef.current ?? activeIdx) + 1)}
+          aria-label="Next photo"
+        >
+          <ChevronRight size={18} aria-hidden="true" />
+        </button>
+      </div>
+      <div className="mem-carousel-count tabular" aria-hidden="true">
+        {activeIdx + 1} / {ids.length}
+      </div>
+      <div className="mem-carousel-track" ref={trackRef} tabIndex={0} role="group" aria-label="Photos">
+        {ids.map((id, i) => (
+          <div key={id} className="mem-carousel-slide" role="group" aria-roledescription="slide" aria-label={`${i + 1} of ${ids.length}`}>
+            <button type="button" onClick={() => onOpen(i)} aria-label={`Open photo ${i + 1} of ${ids.length}`}>
+              <MediaImg id={id} />
+            </button>
+          </div>
+        ))}
+      </div>
+      <p className="sr-only" role="status" aria-live="polite">{status}</p>
+      <nav className="mem-carousel-dots" aria-label="Choose a photo">
+        {ids.map((id, i) => (
+          <button
+            key={id}
+            type="button"
+            aria-current={activeIdx === i ? 'true' : undefined}
+            aria-label={`Go to photo ${i + 1} of ${ids.length}`}
+            onClick={() => goTo(i)}
+          >
+            <i aria-hidden="true" />
+          </button>
+        ))}
+      </nav>
+    </section>
+  )
+}
 
 type EditorState = {day: SpecialDay | null; initialDate?: string; initialKind?: DayKind} | null
 
@@ -79,7 +219,26 @@ const DayEditor = ({
   const [yearly, setYearly] = useState(day?.yearly ?? false)
   const [emoji, setEmoji] = useState(day?.emoji ?? KINDS.find(k => k[0] === defaultKind)?.[2] ?? '⏳')
   const [note, setNote] = useState(day?.note ?? '')
-  const [mediaId, setMediaId] = useState(day?.mediaId)
+  const [photos, setPhotos] = useState<string[]>(() => dayMediaIds(day))
+  const [addingPhotos, setAddingPhotos] = useState(false)
+
+  const addPhotos = async () => {
+    const remaining = MAX_MEMORY_PHOTOS - photos.length
+    if (remaining <= 0) return
+    const files = await pickFiles('image/*', true)
+    if (!files.length) return
+    setAddingPhotos(true)
+    try {
+      const added: string[] = []
+      for (const f of files.slice(0, remaining)) {
+        const {blob} = await compressImage(f)
+        added.push(await space.addMedia(blob, f.name))
+      }
+      if (added.length) setPhotos(prev => [...prev, ...added])
+    } finally {
+      setAddingPhotos(false)
+    }
+  }
 
   const save = () => {
     const d: SpecialDay = {
@@ -90,7 +249,8 @@ const DayEditor = ({
       yearly: kind === 'birthday' || kind === 'anniversary' ? true : yearly,
       emoji,
       note: note.trim() || undefined,
-      mediaId,
+      mediaId: photos[0],
+      mediaIds: photos.length ? photos : undefined,
       by: day?.by ?? space.me,
       ts: day?.ts ?? Date.now()
     }
@@ -117,27 +277,37 @@ const DayEditor = ({
           </div>
         )}
         <textarea className="textarea" placeholder="A note (optional)" value={note} onChange={e => setNote(e.target.value)} maxLength={500} />
-        {mediaId ? (
-          <div style={{position: 'relative'}}>
-            <MediaImg id={mediaId} className="tl-photo" />
-            <button type="button" className="icon-btn" style={{position: 'absolute', top: 18, right: 8}} onClick={() => setMediaId(undefined)} aria-label="Remove photo">
-              <Trash2 size={16} aria-hidden="true" />
-            </button>
+
+        {photos.length > 0 && (
+          <div className="mem-edit-grid">
+            {photos.map((pid, idx) => (
+              <div key={pid} className="mem-edit-thumb">
+                <MediaImg id={pid} />
+                {idx === 0 && <span className="mem-cover-tag">Cover</span>}
+                <button
+                  type="button"
+                  className="mem-edit-del"
+                  onClick={() => setPhotos(prev => prev.filter(x => x !== pid))}
+                  aria-label={`Remove photo ${idx + 1}`}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
+            ))}
           </div>
-        ) : (
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={async () => {
-              const [f] = await pickFiles('image/*')
-              if (!f) return
-              const {blob} = await compressImage(f)
-              setMediaId(await space.addMedia(blob))
-            }}
-          >
-            <ImagePlus size={17} aria-hidden="true" /> Add photo
+        )}
+
+        {photos.length < MAX_MEMORY_PHOTOS && (
+          <button type="button" className="btn ghost" disabled={addingPhotos} onClick={addPhotos}>
+            <ImagePlus size={17} aria-hidden="true" />
+            {addingPhotos
+              ? 'Adding photos…'
+              : photos.length > 0
+                ? `Add more photos (${photos.length} / ${MAX_MEMORY_PHOTOS})`
+                : 'Add photos'}
           </button>
         )}
+
         <div className="card tight flat" style={{background: 'var(--surface-2)'}}>
           <EmojiPicker value={emoji} onChange={setEmoji} list={DAY_EMOJI} />
         </div>
@@ -147,7 +317,7 @@ const DayEditor = ({
               <Trash2 size={17} aria-hidden="true" />
             </button>
           )}
-          <button type="button" className="btn grow" disabled={!title.trim() || !date} onClick={save}>
+          <button type="button" className="btn grow" disabled={!title.trim() || !date || addingPhotos} onClick={save}>
             Save
           </button>
         </div>
@@ -206,7 +376,7 @@ export default function Moments() {
   const [monthPickerOpen, setMonthPickerOpen] = useState(false)
   const [editing, setEditing] = useState<EditorState>(null)
   const [sinceOpen, setSinceOpen] = useState(false)
-  const [preview, setPreview] = useState<{id: string; mime?: string} | null>(null)
+  const [preview, setPreview] = useState<{items: ViewerItem[]; index: number} | null>(null)
 
   const data = useMemo(() => {
     if (!space) return null
@@ -487,11 +657,12 @@ export default function Moments() {
                           </button>
                         </div>
                         {m.note && <p className="small muted" style={{marginTop: 8, whiteSpace: 'pre-wrap'}}>{m.note}</p>}
-                        {m.mediaId && (
-                          <button type="button" style={{display: 'block', width: '100%', marginTop: 10}} onClick={() => setPreview({id: m.mediaId!})} aria-label="View memory photo">
-                            <MediaImg id={m.mediaId} className="tl-photo" style={{marginTop: 0}} />
-                          </button>
-                        )}
+                        {(() => {
+                          const ids = dayMediaIds(m)
+                          return ids.length > 0 ? (
+                            <MemoryPhotos ids={ids} title={m.title} onOpen={index => setPreview({items: ids.map(id => ({id})), index})} />
+                          ) : null
+                        })()}
                       </div>
                     ))}
                   </div>
@@ -524,7 +695,7 @@ export default function Moments() {
                                 <MediaImg
                                   id={p.mediaId}
                                   style={{width: '100%', height: '100%', objectFit: 'cover', filter: locked ? 'blur(16px)' : undefined}}
-                                  onClick={() => (locked ? openRoute({sub: 'photo'}) : setPreview({id: p.mediaId}))}
+                                  onClick={() => (locked ? openRoute({sub: 'photo'}) : setPreview({items: [{id: p.mediaId}], index: 0}))}
                                 />
                                 {locked && (
                                   <div className="photo-overlay">
@@ -648,15 +819,25 @@ export default function Moments() {
                       </div>
                     )}
 
-                    {selSummary.messages.media.length > 0 && (
-                      <div className="cal-media-strip" style={{marginBottom: 10}}>
-                        {selSummary.messages.media.slice(0, 8).map(m => (
-                          <button key={m.id} type="button" className="cal-media-thumb" onClick={() => m.mediaId && setPreview({id: m.mediaId, mime: m.mime})} aria-label="View shared media">
-                            {m.mediaId && <MediaImg id={m.mediaId} style={{width: '100%', height: '100%', objectFit: 'cover'}} />}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {selSummary.messages.media.length > 0 && (() => {
+                      const shown = selSummary.messages.media.slice(0, 8)
+                      const items = shown.filter(x => x.mediaId).map(x => ({id: x.mediaId!, mime: x.mime}))
+                      return (
+                        <div className="cal-media-strip" style={{marginBottom: 10}}>
+                          {shown.map((m, idx) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              className="cal-media-thumb"
+                              onClick={() => m.mediaId && setPreview({items, index: Math.min(idx, items.length - 1)})}
+                              aria-label="View shared media"
+                            >
+                              {m.mediaId && <MediaImg id={m.mediaId} style={{width: '100%', height: '100%', objectFit: 'cover'}} />}
+                            </button>
+                          ))}
+                        </div>
+                      )
+                    })()}
 
                     <button
                       type="button"
@@ -734,17 +915,25 @@ export default function Moments() {
                 </h3>
               </div>
               <div className="card">
-                {data.otd.memories.map(m => (
-                  <div key={m.id}>
-                    <h3>{m.emoji} {m.title}</h3>
-                    <div className="small muted">{new Date().getFullYear() - parseDateKey(m.date).getFullYear()} year(s) ago</div>
-                    {m.mediaId && <MediaImg id={m.mediaId} className="tl-photo" />}
-                  </div>
-                ))}
+                {data.otd.memories.map(m => {
+                  const ids = dayMediaIds(m)
+                  return (
+                    <div key={m.id}>
+                      <h3>{m.emoji} {m.title}</h3>
+                      <div className="small muted">{new Date().getFullYear() - parseDateKey(m.date).getFullYear()} year(s) ago</div>
+                      {ids.length > 0 && <MemoryPhotos ids={ids} title={m.title} onOpen={index => setPreview({items: ids.map(id => ({id})), index})} />}
+                    </div>
+                  )
+                })}
                 {data.otd.photos.length > 0 && (
                   <div className="grid3" style={{marginTop: 10}}>
-                    {data.otd.photos.slice(0, 6).map(([k, p]) => (
-                      <MediaImg key={k} id={p.mediaId} style={{aspectRatio: '1', objectFit: 'cover', borderRadius: 12, width: '100%'}} onClick={() => setPreview({id: p.mediaId})} />
+                    {data.otd.photos.slice(0, 6).map(([k, p], idx) => (
+                      <MediaImg
+                        key={k}
+                        id={p.mediaId}
+                        style={{aspectRatio: '1', objectFit: 'cover', borderRadius: 12, width: '100%'}}
+                        onClick={() => setPreview({items: data.otd.photos.slice(0, 6).map(([, x]) => ({id: x.mediaId})), index: idx})}
+                      />
                     ))}
                   </div>
                 )}
@@ -816,7 +1005,12 @@ export default function Moments() {
                       {m.emoji} {m.title}
                     </h3>
                     {m.note && <div className="small muted" style={{marginTop: 4}}>{m.note}</div>}
-                    {m.mediaId && <MediaImg id={m.mediaId} className="tl-photo" onClick={() => setPreview({id: m.mediaId!})} />}
+                    {(() => {
+                      const ids = dayMediaIds(m)
+                      return ids.length > 0 ? (
+                        <MemoryPhotos ids={ids} title={m.title} onOpen={index => setPreview({items: ids.map(id => ({id})), index})} />
+                      ) : null
+                    })()}
                   </div>
                 ))}
               </div>
@@ -878,7 +1072,7 @@ export default function Moments() {
         />
       )}
       {sinceOpen && <SinceEditor space={space} open onClose={() => setSinceOpen(false)} />}
-      {preview && <Viewer id={preview.id} mime={preview.mime} onClose={() => setPreview(null)} />}
+      {preview && <Viewer items={preview.items} initialIndex={preview.index} onClose={() => setPreview(null)} />}
     </main>
   )
 }

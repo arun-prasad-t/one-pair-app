@@ -1,15 +1,14 @@
 import {useEffect, useState} from 'react'
-import {Camera, Download, Fingerprint, Lock as LockIcon, Plus, RefreshCw, Trash2, Upload, Wifi} from 'lucide-react'
-import {Donate} from '../components/Donate'
+import {Bell, Camera, Download, Fingerprint, Lock as LockIcon, Plus, RefreshCw, Trash2, Upload, Wifi} from 'lucide-react'
 import {Avatar, BrandMark, EmojiPicker, Seg, Sheet, StartPagePicker, Switch, TopBar} from '../components/ui'
 import {dailyImageUrl, GRADIENTS} from '../lib/content'
 import {exportBackup, importBackup} from '../lib/backup'
 import {identity, removePair, type Mode} from '../lib/identity'
 import {avatarFromFile, compressImage, pickFiles} from '../lib/media'
 import {goTab, type Sub} from '../lib/nav'
-import {ensureNotifyPermission, ntfyTopicFor, toast} from '../lib/notify'
+import {ensureNotifyPermission, ntfyTopicFor, sendTestAlert, toast} from '../lib/notify'
 import {isNative, onAppVisibility} from '../lib/platform'
-import {nativeBridge} from '../lib/native'
+import {nativeBridge, type NativeNotificationStatus} from '../lib/native'
 import {biometryAvailable, enrollWebBiometric, lockNow, setPin} from '../lib/security'
 import {ACCENTS, COMMUNITY_TURN, iceServers, settings, type IceServer, type LockMode, type ThemeName} from '../lib/settings'
 import {getSpace, reconnectAll, useActiveSpace, useSpaceIds, useSpaceVersion} from '../lib/spaces'
@@ -330,12 +329,34 @@ const Connection = () => {
     if (space) ntfyTopicFor(space, space.me).then(setTopic)
   }, [space])
 
-  const [battery, setBattery] = useState<{unrestricted: boolean; serviceRunning: boolean} | null>(null)
+  const [status, setStatus] = useState<NativeNotificationStatus | null>(null)
+  const checkStatus = () => {
+    if (!nativeBridge) return
+    nativeBridge
+      .notificationStatus()
+      .then(setStatus)
+      .catch(() => {
+        nativeBridge!
+          .batteryStatus()
+          .then(b =>
+            setStatus({
+              permissionGranted: true,
+              notificationsEnabled: true,
+              messagesEnabled: true,
+              messagesImportance: 4,
+              callsEnabled: true,
+              serviceRunning: b.serviceRunning,
+              unrestrictedBattery: b.unrestricted,
+              hidden: false
+            })
+          )
+          .catch(() => {})
+      })
+  }
   useEffect(() => {
     if (!nativeBridge) return
-    const check = () => nativeBridge!.batteryStatus().then(setBattery).catch(() => {})
-    check()
-    return onAppVisibility(h => !h && check())
+    checkStatus()
+    return onAppVisibility(h => !h && checkStatus())
   }, [s.keepAlive])
 
   const run = async () => {
@@ -349,6 +370,8 @@ const Connection = () => {
       setTest(`Error: ${(e as Error).message}`)
     }
   }
+
+  const notifyOk = !status || (status.permissionGranted && status.notificationsEnabled && status.messagesEnabled)
 
   return (
     <>
@@ -379,18 +402,28 @@ const Connection = () => {
         <div className="card" style={{marginTop: 14}}>
           <h3>Reachability</h3>
           <p className="tiny muted">
-            With no server, your phone receives messages and calls only while OnePair is running. Keep it running in the background (a small silent notification) and let it ignore battery optimisation so Android doesn't pause it. Swiping OnePair away from recent apps stops it until you open it again.
+            With no server, OnePair stays reachable in the background using a silent notification and wakes periodically to keep your connection alive. Swiping it away from recent apps stops direct P2P until reopened.
           </p>
-          <Row title="Stay reachable in background" sub={battery?.serviceRunning ? 'Running' : 'Off'}>
+          <Row title="Stay reachable in background" sub={status?.serviceRunning ? 'Running ✓' : 'Off'}>
             <Switch checked={s.keepAlive} onChange={keepAlive => settings.set({keepAlive})} />
           </Row>
-          <Row title="Unrestricted battery" sub={battery?.unrestricted ? 'Allowed ✓' : 'Recommended so calls ring when the screen is off'}>
-            {!battery?.unrestricted && (
+          <Row title="Unrestricted battery" sub={status?.unrestrictedBattery ? 'Allowed ✓' : 'Recommended so alerts & calls arrive when screen is off'}>
+            {!status?.unrestrictedBattery && (
               <button className="btn sm" onClick={() => nativeBridge!.requestBatteryExemption()}>
                 Allow
               </button>
             )}
           </Row>
+          <Row title="System notifications" sub={notifyOk ? 'Allowed ✓' : status?.messagesEnabled === false ? 'Messages channel muted' : 'Blocked in Android settings'}>
+            {!notifyOk && (
+              <button className="btn sm" onClick={() => ensureNotifyPermission(true).then(checkStatus)}>
+                Fix
+              </button>
+            )}
+          </Row>
+          <button className="btn ghost sm block" style={{marginTop: 8}} onClick={sendTestAlert}>
+            <Bell size={16} /> Send test notification
+          </button>
         </div>
       )}
 
@@ -436,20 +469,21 @@ const Connection = () => {
       </div>
 
       <div className="card" style={{marginTop: 14}}>
-        <Row title="Wake-up pings (ntfy)" sub="Optional. Notifies your pair when they're offline. Contains no message content.">
+        <Row title="Wake-up pings (ntfy)" sub="Optional. Wakes your phone if Android pauses OnePair or your pair is offline. No message content is sent.">
           <Switch checked={s.ntfyEnabled} onChange={ntfyEnabled => settings.set({ntfyEnabled})} />
         </Row>
         {s.ntfyEnabled && (
           <div className="col" style={{marginTop: 8}}>
             <input className="input" value={s.ntfyServer} onChange={e => settings.set({ntfyServer: e.target.value})} />
             <div className="small">
-              To receive pings, install the free <b>ntfy</b> app and subscribe to this private topic:
+              <b>No extra app needed on Android:</b> OnePair now listens natively in the background so pings arrive even if the app is paused or after a reboot.
             </div>
+            <div className="tiny muted">Optional external ntfy topic (derived from your pair secret):</div>
             <div className="code" style={{fontSize: 14, letterSpacing: 0}}>{topic}</div>
             <button className="btn ghost sm" onClick={() => navigator.clipboard.writeText(topic).then(() => toast({title: 'Topic copied'}))}>
               Copy topic
             </button>
-            <div className="tiny muted">Both of you need this switched on. Topics are derived from your pair secret, so nobody else can guess them.</div>
+            <div className="tiny muted">Both of you need this switched on so pings wake each other when offline.</div>
           </div>
         )}
       </div>
@@ -465,10 +499,23 @@ const General = () => {
   useSpaceVersion(space)
   const [pass, setPass] = useState('')
   const [backupOpen, setBackupOpen] = useState<'export' | 'import' | null>(null)
+  const [nStatus, setNStatus] = useState<NativeNotificationStatus | null>(null)
   const hours = Array.from({length: 24}, (_, i) => i)
+
+  const checkNotify = () => {
+    if (!nativeBridge) return
+    nativeBridge.notificationStatus().then(setNStatus).catch(() => {})
+  }
+  useEffect(() => {
+    if (!nativeBridge) return
+    checkNotify()
+    return onAppVisibility(h => !h && checkNotify())
+  }, [])
 
   const mode = (space?.meta.get('mode') as Mode) ?? 'friends'
   const since = (space?.meta.get('since') as string) ?? ''
+  const sysOk = !nStatus || (nStatus.permissionGranted && nStatus.notificationsEnabled)
+  const chHigh = !nStatus || (nStatus.messagesEnabled && nStatus.messagesImportance >= 4)
 
   return (
     <>
@@ -495,11 +542,33 @@ const General = () => {
         <StartPagePicker />
       </div>
       <div className="card">
-        <h3>Nudges</h3>
+        <h3>Notifications & nudges</h3>
         <p className="tiny muted">
-          Gentle, rhythm-aware reminders: special days, when your pair answered a question or shared a moment, and the occasional "say hi". Never guilt-trips, never spammy.
+          Instant alerts for messages, touches, and shared activity, plus gentle rhythm-aware reminders.
         </p>
-        <Seg value={s.nudgeLevel} onChange={nudgeLevel => (settings.set({nudgeLevel}), nudgeLevel !== 'off' && ensureNotifyPermission())} options={[['off', 'Off'], ['gentle', 'Gentle'], ['balanced', 'Balanced']]} />
+        {nativeBridge && (
+          <div style={{marginTop: 6, marginBottom: 8}}>
+            <Row title="System notifications" sub={sysOk ? 'Allowed ✓' : 'Blocked — tap to enable'}>
+              {!sysOk && (
+                <button className="btn sm" onClick={() => ensureNotifyPermission(true).then(checkNotify)}>
+                  Allow
+                </button>
+              )}
+            </Row>
+            <Row title="Message alerts channel" sub={chHigh ? 'High priority ✓' : nStatus?.messagesEnabled === false ? 'Muted in settings' : 'Low priority (no pop-up)'}>
+              {!chHigh && (
+                <button className="btn sm ghost" onClick={() => nativeBridge!.openNotificationSettings()}>
+                  Fix
+                </button>
+              )}
+            </Row>
+          </div>
+        )}
+        <Row title="Activity alerts" sub="Daily questions, Photo of the Day, memories, letters, moods, reactions & games">
+          <Switch checked={s.activityAlerts} onChange={activityAlerts => settings.set({activityAlerts})} />
+        </Row>
+        <div className="tiny muted" style={{marginTop: 10, marginBottom: 6, fontWeight: 600}}>Nudge level</div>
+        <Seg value={s.nudgeLevel} onChange={nudgeLevel => (settings.set({nudgeLevel}), nudgeLevel !== 'off' && ensureNotifyPermission().then(checkNotify))} options={[['off', 'Off'], ['gentle', 'Gentle'], ['balanced', 'Balanced']]} />
         <div className="row" style={{marginTop: 12}}>
           <span className="small grow">Quiet hours</span>
           <select className="select" style={{width: 'auto'}} value={s.quietStart} onChange={e => settings.set({quietStart: +e.target.value})}>
@@ -510,9 +579,20 @@ const General = () => {
             {hours.map(h => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
           </select>
         </div>
-        <button className="btn ghost sm" style={{marginTop: 12}} onClick={ensureNotifyPermission}>
-          Allow notifications
-        </button>
+        <div className="row wrap" style={{marginTop: 12, gap: 8}}>
+          <button className="btn ghost sm" onClick={sendTestAlert}>
+            <Bell size={15} /> Send test notification
+          </button>
+          {nativeBridge ? (
+            <button className="btn ghost sm" onClick={() => nativeBridge!.openNotificationSettings()}>
+              Open notification settings
+            </button>
+          ) : (
+            <button className="btn ghost sm" onClick={() => ensureNotifyPermission(false)}>
+              Allow notifications
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="card" style={{marginTop: 14, paddingTop: 4, paddingBottom: 4}}>
@@ -604,7 +684,6 @@ const About = () => (
         Built with React, Yjs, Trystero, Capacitor, Leaflet and OpenStreetMap. Redesigned with OneSet MCP tokens (Fraunces, Geist, IBM Plex Mono, and Lucide icons). Daily images from Lorem Picsum.
       </p>
     </div>
-    <Donate style={{marginTop: 14}} />
   </>
 )
 

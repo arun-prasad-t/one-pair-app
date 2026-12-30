@@ -21,8 +21,15 @@ import {settings} from './lib/settings'
 
 bootstrap()
 
-// Dev builds only: lets the e2e suite fire a deep link exactly like a notification tap would.
-if (import.meta.env.DEV) import('./lib/nav').then(({openRoute}) => Object.assign(window, {__onepairOpenRoute: openRoute}))
+// Dev builds only: lets the e2e suite fire a deep link and simulate background/lock states like Android.
+if (import.meta.env.DEV) {
+  import('./lib/nav').then(({openRoute}) => Object.assign(window, {__onepairOpenRoute: openRoute}))
+  Promise.all([import('./lib/spaces'), import('./lib/security'), import('./lib/platform'), import('yjs')]).then(
+    ([{allSpaces}, {lockState}, {setAppHiddenForTest}, Y]) => {
+      Object.assign(window, {__onepairTest: {allSpaces, lockState, setAppHiddenForTest, settings, Y}})
+    }
+  )
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

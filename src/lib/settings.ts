@@ -24,8 +24,9 @@ export type Settings = {
   autoLockSec: number
   privacyBlur: boolean
   bioCredentialId: string // WebAuthn credential (web builds)
-  // nudges
+  // nudges & alerts
   nudgeLevel: NudgeLevel
+  activityAlerts: boolean // notify for daily questions, photos, letters, memories, moods, reactions & games
   quietStart: number // hour 0-23
   quietEnd: number
   // connectivity
@@ -62,6 +63,7 @@ export const settings = createStore<Settings>(
     privacyBlur: true,
     bioCredentialId: '',
     nudgeLevel: 'gentle',
+    activityAlerts: true,
     quietStart: 22,
     quietEnd: 8,
     useCommunityTurn: true,

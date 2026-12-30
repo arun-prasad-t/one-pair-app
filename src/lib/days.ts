@@ -78,3 +78,18 @@ export const onThisDay = (space: Space) => {
   const photos = [...space.photos.entries()].filter(([k]) => k.slice(5, 10) === md && !k.startsWith(todayKey(t)))
   return {memories, photos}
 }
+
+/** Deduplicated media IDs attached to a memory/special day (supports multi-photo mediaIds + legacy mediaId). */
+export const dayMediaIds = (d?: Pick<SpecialDay, 'mediaId' | 'mediaIds'> | null): string[] => {
+  if (!d) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const id of d.mediaIds ?? []) {
+    if (id && !seen.has(id)) {
+      seen.add(id)
+      out.push(id)
+    }
+  }
+  if (d.mediaId && !seen.has(d.mediaId)) out.push(d.mediaId)
+  return out
+}

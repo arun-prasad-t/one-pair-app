@@ -4,20 +4,40 @@ import {identity} from './lib/identity'
 import {back, nav, openRoute, type Route} from './lib/nav'
 import {planNotifications} from './lib/nudges'
 import {nativeBridge} from './lib/native'
-import {initChannels, notifyNow, pingPartner, toast} from './lib/notify'
+import {initChannels, notifyNow, ntfyTopicFor, pingPartner, toast} from './lib/notify'
 import {hapticPattern, isAppHidden, isNative, onAppVisibility} from './lib/platform'
-import {initAutoLock} from './lib/security'
+import {initAutoLock, lockState} from './lib/security'
 import {settings} from './lib/settings'
-import {allSpaces, onSpaceCreated, reconnectAll, syncSpaces} from './lib/spaces'
+import {allSpaces, checkAllSpacesHealth, onSpaceCreated, syncSpaces} from './lib/spaces'
 import {playHeart, playPop} from './lib/sound'
-import type {Msg} from './lib/types'
+import type {Space} from './lib/space'
+import type {DailyEntry, DailyPhoto, Loc, Mood, Msg, Note, SpecialDay} from './lib/types'
+
+const NOTIFIED_IDS_KEY = 'onepair.notifiedIdsV1'
+const MAX_NOTIFIED_IDS = 200
+
+const loadNotifiedIds = (): Record<string, string[]> => {
+  try {
+    return JSON.parse(localStorage.getItem(NOTIFIED_IDS_KEY) ?? '{}') as Record<string, string[]>
+  } catch {
+    return {}
+  }
+}
+
+const saveNotifiedIds = (map: Record<string, string[]>) => {
+  try {
+    localStorage.setItem(NOTIFIED_IDS_KEY, JSON.stringify(map))
+  } catch {
+    /* quota */
+  }
+}
 
 const describe = (m: Msg) => {
   switch (m.kind) {
     case 'text':
       return m.text ?? ''
     case 'image':
-      return '📷 Photo'
+      return m.mime === 'image/gif' ? '🎞️ GIF' : '📷 Photo'
     case 'video':
       return '🎬 Video'
     case 'audio':
@@ -39,39 +59,152 @@ const describe = (m: Msg) => {
   }
 }
 
+const isAppLocked = () => lockState.get().locked && settings.get().lockMode !== 'off'
+
 const viewingChat = (pairId: string) =>
-  !isAppHidden() && nav.get().tab === 'chat' && !nav.get().stack.length && settings.get().activePairId === pairId
+  !isAppHidden() && !isAppLocked() && nav.get().tab === 'chat' && !nav.get().stack.length && settings.get().activePairId === pairId
+
+const viewingRoute = (r: Route) => {
+  if (isAppHidden() || isAppLocked()) return false
+  const cur = nav.get()
+  const topSub = cur.stack[cur.stack.length - 1]
+  return cur.tab === r.tab && topSub === r.sub && (!r.pairId || settings.get().activePairId === r.pairId)
+}
 
 export const bootstrap = () => {
   initAutoLock()
   initChannels()
 
+  const notifiedStore = loadNotifiedIds()
+
+  const emitAlert = (space: Space, dedupeKey: string, alertedKeys: Set<string>, title: string, body: string, route: Route, emoji?: string) => {
+    if (!settings.get().activityAlerts) return
+    if (alertedKeys.has(dedupeKey)) return
+    alertedKeys.add(dedupeKey)
+    if (isAppHidden() || isAppLocked()) {
+      notifyNow(title, body, route, {pairId: space.pair.id, kind: 'event', tag: dedupeKey})
+    } else if (!viewingRoute(route)) {
+      toast({title, body, icon: emoji, action: () => openRoute(route)})
+      playPop()
+    }
+  }
+
   onSpaceCreated(space => {
-    // Incoming messages → in-app toast or system notification.
-    space.onIncoming(m => {
-      if (m.from === space.me) return
-      const name = space.peerProfile().name
-      const fresh = Date.now() - m.ts < 60_000
-      if (m.kind === 'touch' && fresh) {
-        const t = TOUCHES[m.text ?? '']
-        if (t && !isAppHidden()) {
+    let armed = false
+    const seenIds = new Set<string>(notifiedStore[space.pair.id] ?? [])
+    const alertedKeys = new Set<string>()
+    const alertActivity = (s: Space, dedupeKey: string, title: string, body: string, route: Route, emoji?: string) =>
+      emitAlert(s, dedupeKey, alertedKeys, title, body, route, emoji)
+    const lastDailyAns = new Map<string, number>()
+    const lastPhotoTs = new Map<string, number>()
+    let lastMoodTs = 0
+    const lastReaction = new Map<string, string>()
+    let lastLocSharing = false
+    let lastListAlertAt = 0
+    const lastGameSig = new Map<string, string>()
+
+    const persistSeen = () => {
+      notifiedStore[space.pair.id] = [...seenIds].slice(-MAX_NOTIFIED_IDS)
+      saveNotifiedIds(notifiedStore)
+    }
+
+    const rememberId = (id: string) => {
+      seenIds.add(id)
+      if (seenIds.size > MAX_NOTIFIED_IDS * 2) {
+        const tail = [...seenIds].slice(-MAX_NOTIFIED_IDS)
+        seenIds.clear()
+        tail.forEach(x => seenIds.add(x))
+      }
+    }
+
+    space.ready.then(() => {
+      // Snapshot initial local state so loading IndexedDB never fires duplicate notifications.
+      for (let i = 0; i < space.messages.length; i++) seenIds.add(space.messages.get(i).id)
+      space.daily.forEach((entry, dayKey) => {
+        const ts = entry?.answers?.[space.peer]?.ts
+        if (ts) lastDailyAns.set(dayKey, ts)
+      })
+      space.photos.forEach((photo, key) => {
+        if (key.endsWith(`|${space.peer}`) && photo?.ts) lastPhotoTs.set(key, photo.ts)
+      })
+      lastMoodTs = space.moods.get(space.peer)?.ts ?? 0
+      space.reactions.forEach((rec, msgId) => {
+        if (rec?.[space.peer]) lastReaction.set(msgId, rec[space.peer])
+      })
+      lastLocSharing = !!space.locations.get(space.peer)?.sharing
+      space.games.forEach((val, key) => {
+        try {
+          lastGameSig.set(key, JSON.stringify(val))
+        } catch {
+          /* ignore */
+        }
+      })
+      persistSeen()
+      armed = true
+    })
+
+    // Incoming messages: persisted dedupe + batch coalescing (no 60s cutoff dropping delayed messages).
+    space.messages.observe(ev => {
+      if (!armed) return
+      if (ev.transaction.local && ev.changes.added.size > 0 && space.isPeerStale()) {
+        pingPartner(space, `${identity.get().profile.name || 'Your pair'} sent you something`)
+        return
+      }
+      if (ev.transaction.origin !== 'remote') return
+
+      const readTs = space.reads.get(space.me) ?? 0
+      const batch: Msg[] = []
+      ev.changes.added.forEach(item => {
+        item.content.getContent().forEach(raw => {
+          const m = raw as Msg
+          if (!m || !m.id || m.from === space.me || m.kind === 'system') return
+          if (seenIds.has(m.id)) return
+          rememberId(m.id)
+          // Only drop already-read messages when they are older than 5 min (tolerates clock skew).
+          if (m.ts <= readTs && Date.now() - m.ts >= 300_000) return
+          batch.push(m)
+        })
+      })
+      if (!batch.length) return
+      persistSeen()
+
+      const name = space.peerProfile().name || 'Your pair'
+      const last = batch[batch.length - 1]
+      const recentTouch = batch.find(m => m.kind === 'touch' && Date.now() - m.ts < 120_000)
+      if (recentTouch && !isAppHidden() && !isAppLocked()) {
+        const t = TOUCHES[recentTouch.text ?? '']
+        if (t) {
           burst(t.emoji)
           playHeart()
           hapticPattern(t.vib)
         }
       }
+
       if (viewingChat(space.pair.id)) {
-        if (m.kind !== 'touch') playPop()
+        if (batch.some(m => m.kind !== 'touch')) playPop()
         return
       }
-      // Tapping opens this pair's chat scrolled to (and highlighting) the message.
-      const route: Route = {pairId: space.pair.id, tab: 'chat', focus: m.id}
-      if (isAppHidden()) {
-        if (fresh) notifyNow(name, describe(m), route)
-      } else if (fresh && m.kind !== 'touch') {
+
+      if (isAppHidden() || isAppLocked()) {
+        if (batch.length <= 3) {
+          for (const m of batch) {
+            const route: Route = {pairId: space.pair.id, tab: 'chat', focus: m.id}
+            notifyNow(name, describe(m), route, {pairId: space.pair.id, sender: name, kind: 'message', ts: m.ts})
+          }
+        } else {
+          const route: Route = {pairId: space.pair.id, tab: 'chat', focus: last.id}
+          notifyNow(name, `${batch.length} new messages — ${describe(last)}`, route, {
+            pairId: space.pair.id,
+            sender: name,
+            kind: 'message',
+            ts: last.ts
+          })
+        }
+      } else if (batch.some(m => m.kind !== 'touch')) {
+        const route: Route = {pairId: space.pair.id, tab: 'chat', focus: last.id}
         toast({
           title: name,
-          body: describe(m),
+          body: batch.length > 1 ? `${batch.length} new messages — ${describe(last)}` : describe(last),
           icon: space.peerProfile().emoji,
           action: () => openRoute(route)
         })
@@ -79,11 +212,228 @@ export const bootstrap = () => {
       }
     })
 
-    // Wake-up ping (ntfy) when we write something while the partner is offline.
-    space.messages.observe(ev => {
-      if (!ev.transaction.local) return
-      const added = ev.changes.added.size
-      if (added && !space.online) pingPartner(space, `${identity.get().profile.name || 'Your pair'} sent you something`)
+    // ---- Non-chat partner activity alerts + local ntfy wake-up pings ----
+
+    const pingLocal = (title: string) => {
+      if (armed && space.isPeerStale()) pingPartner(space, title)
+    }
+    const myName = () => identity.get().profile.name || 'Your pair'
+
+    // Daily questions
+    space.daily.observe(ev => {
+      if (!armed) return
+      if (ev.transaction.local && ev.changes.keys.size) {
+        pingLocal(`${myName()} answered today's question`)
+        return
+      }
+      if (ev.transaction.origin !== 'remote') return
+      const name = space.peerProfile().name || 'Your pair'
+      ev.changes.keys.forEach((change, dayKey) => {
+        if (change.action === 'delete') return
+        const entry = space.daily.get(dayKey) as DailyEntry | undefined
+        const ans = entry?.answers?.[space.peer]
+        if (!ans?.ts || lastDailyAns.get(dayKey) === ans.ts) return
+        lastDailyAns.set(dayKey, ans.ts)
+        alertActivity(
+          space,
+          `daily:${dayKey}:${ans.ts}`,
+          `${name} answered today's question`,
+          'Tap to answer and reveal theirs.',
+          {pairId: space.pair.id, tab: 'home', sub: 'daily', focus: 'answer'},
+          '💭'
+        )
+      })
+    })
+
+    // Photo of the Day
+    space.photos.observe(ev => {
+      if (!armed) return
+      if (ev.transaction.local && ev.changes.keys.size) {
+        pingLocal(`${myName()} shared Photo of the Day`)
+        return
+      }
+      if (ev.transaction.origin !== 'remote') return
+      const name = space.peerProfile().name || 'Your pair'
+      ev.changes.keys.forEach((change, key) => {
+        if (change.action === 'delete' || !key.endsWith(`|${space.peer}`)) return
+        const photo = space.photos.get(key) as DailyPhoto | undefined
+        if (!photo?.ts || lastPhotoTs.get(key) === photo.ts) return
+        lastPhotoTs.set(key, photo.ts)
+        alertActivity(
+          space,
+          `photo:${key}:${photo.ts}`,
+          `${name} shared Photo of the Day`,
+          photo.caption || 'Tap to view & share yours.',
+          {pairId: space.pair.id, tab: 'home', sub: 'photo'},
+          '📸'
+        )
+      })
+    })
+
+    // Letters / Love jar / Time capsules
+    space.notes.observe(ev => {
+      if (!armed) return
+      if (ev.transaction.local && ev.changes.keys.size) {
+        pingLocal(`${myName()} left you a letter`)
+        return
+      }
+      if (ev.transaction.origin !== 'remote') return
+      const name = space.peerProfile().name || 'Your pair'
+      ev.changes.keys.forEach((change, id) => {
+        if (change.action !== 'add') return
+        const note = space.notes.get(id) as Note | undefined
+        if (!note || note.from === space.me) return
+        const body = note.title || (note.kind === 'capsule' ? 'Sealed time capsule' : 'Open your love jar')
+        alertActivity(space, `note:${id}`, `New letter from ${name}`, body, {pairId: space.pair.id, tab: 'more', sub: 'notes', focus: `note-${id}`}, '💌')
+      })
+    })
+
+    // Memories / Special days
+    space.days.observe(ev => {
+      if (!armed) return
+      if (ev.transaction.local && ev.changes.keys.size) {
+        pingLocal(`${myName()} added a memory`)
+        return
+      }
+      if (ev.transaction.origin !== 'remote') return
+      const name = space.peerProfile().name || 'Your pair'
+      ev.changes.keys.forEach((change, id) => {
+        if (change.action !== 'add') return
+        const day = space.days.get(id) as SpecialDay | undefined
+        if (!day || day.by === space.me) return
+        alertActivity(
+          space,
+          `day:${id}`,
+          `${name} added a memory`,
+          `${day.emoji || '✨'} ${day.title}`,
+          {pairId: space.pair.id, tab: 'moments', focus: `day-${id}`},
+          day.emoji || '✨'
+        )
+      })
+    })
+
+    // Mood updates
+    space.moods.observe(ev => {
+      if (!armed) return
+      if (ev.transaction.local && ev.changes.keys.size) {
+        pingLocal(`${myName()} updated their mood`)
+        return
+      }
+      if (ev.transaction.origin !== 'remote') return
+      if (!ev.changes.keys.has(space.peer)) return
+      const mood = space.moods.get(space.peer) as Mood | undefined
+      if (!mood?.ts || mood.ts === lastMoodTs) return
+      lastMoodTs = mood.ts
+      const name = space.peerProfile().name || 'Your pair'
+      alertActivity(
+        space,
+        `mood:${mood.ts}`,
+        `${name} is feeling ${mood.label.toLowerCase()}`,
+        mood.note || `${mood.emoji} Tap to send care`,
+        {pairId: space.pair.id, tab: 'home', focus: 'touch'},
+        mood.emoji
+      )
+    })
+
+    // Message reactions
+    space.reactions.observe(ev => {
+      if (!armed || ev.transaction.origin !== 'remote') return
+      const name = space.peerProfile().name || 'Your pair'
+      ev.changes.keys.forEach((change, msgId) => {
+        if (change.action === 'delete') return
+        const rec = space.reactions.get(msgId)
+        const emoji = rec?.[space.peer]
+        if (!emoji || lastReaction.get(msgId) === emoji) {
+          if (!emoji) lastReaction.delete(msgId)
+          return
+        }
+        lastReaction.set(msgId, emoji)
+        if (viewingChat(space.pair.id)) return
+        const orig = space.messages.toArray().find(m => m.id === msgId)
+        const snippet = orig ? describe(orig).slice(0, 60) : 'your message'
+        alertActivity(
+          space,
+          `react:${msgId}:${emoji}`,
+          `${name} reacted ${emoji}`,
+          snippet,
+          {pairId: space.pair.id, tab: 'chat', focus: msgId},
+          emoji
+        )
+      })
+    })
+
+    // Shared lists (debounced 10s so adding multiple groceries doesn't spam)
+    space.lists.observe(ev => {
+      if (!armed || ev.transaction.origin !== 'remote') return
+      const name = space.peerProfile().name || 'Your pair'
+      ev.changes.keys.forEach((change, id) => {
+        if (change.action !== 'add') return
+        const item = space.lists.get(id)
+        if (!item || item.by === space.me) return
+        if (Date.now() - lastListAlertAt < 10_000) return
+        lastListAlertAt = Date.now()
+        alertActivity(space, `list:${id}`, `${name} added to lists`, item.text, {pairId: space.pair.id, tab: 'more', sub: 'lists'}, '📝')
+      })
+    })
+
+    // Games
+    space.games.observe(ev => {
+      if (!armed) return
+      if (ev.transaction.local && ev.changes.keys.size) {
+        pingLocal(`${myName()} made a move in Play`)
+        return
+      }
+      if (ev.transaction.origin !== 'remote') return
+      const name = space.peerProfile().name || 'Your pair'
+      ev.changes.keys.forEach((change, key) => {
+        if (change.action === 'delete') return
+        const val = space.games.get(key) as Record<string, unknown> | undefined
+        if (!val) return
+        let sig = ''
+        try {
+          sig = JSON.stringify(val)
+        } catch {
+          return
+        }
+        if (lastGameSig.get(key) === sig) return
+        const prevRaw = lastGameSig.get(key)
+        lastGameSig.set(key, sig)
+        if (key === 'ttt') {
+          if (val.turn === space.me && !val.winner) {
+            alertActivity(space, `ttt:${sig}`, 'Your turn in Tic-Tac-Toe', `${name} made a move.`, {pairId: space.pair.id, tab: 'play', sub: 'game-ttt'}, '🎮')
+          }
+        } else if (key === 'wyr' || key === 'tot') {
+          const picks = (val.picks as Record<string, unknown> | undefined) ?? {}
+          let prevPicks: Record<string, unknown> = {}
+          try {
+            prevPicks = prevRaw ? (JSON.parse(prevRaw)?.picks ?? {}) : {}
+          } catch {
+            /* ignore */
+          }
+          if (picks[space.peer] !== undefined && picks[space.peer] !== prevPicks[space.peer]) {
+            const label = key === 'wyr' ? 'Would You Rather' : 'This or That'
+            alertActivity(space, `${key}:${sig}`, `${name} picked in ${label}`, 'Tap to see both picks.', {pairId: space.pair.id, tab: 'play', sub: `game-${key}`}, '🎲')
+          }
+        } else if (key === 'tod') {
+          if (val.for === space.me && typeof val.text === 'string') {
+            alertActivity(space, `tod:${sig}`, `${name} spun Truth or Dare`, val.text, {pairId: space.pair.id, tab: 'play', sub: 'game-tod'}, '🔥')
+          }
+        }
+      })
+    })
+
+    // Live location sharing
+    space.locations.observe(ev => {
+      if (!armed || ev.transaction.origin !== 'remote') return
+      if (!ev.changes.keys.has(space.peer)) return
+      const loc = space.locations.get(space.peer) as Loc | undefined
+      const nowSharing = !!loc?.sharing
+      const wasSharing = lastLocSharing
+      lastLocSharing = nowSharing
+      if (nowSharing && !wasSharing) {
+        const name = space.peerProfile().name || 'Your pair'
+        alertActivity(space, `loc:${loc?.ts ?? Date.now()}`, `${name} shared live location`, 'Tap to open the map.', {pairId: space.pair.id, tab: 'more', sub: 'map'}, '📍')
+      }
     })
   })
 
@@ -92,7 +442,7 @@ export const bootstrap = () => {
   // Presence: battery + visibility, shared live with the partner.
   const sharePresence = async () => {
     const p: {visible: boolean; tz: string; battery?: number; charging?: boolean} = {
-      visible: !isAppHidden(),
+      visible: !isAppHidden() && !isAppLocked(),
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone
     }
     try {
@@ -112,26 +462,75 @@ export const bootstrap = () => {
   onAppVisibility(h => {
     sharePresence()
     if (h) planNotifications(allSpaces())
-    else allSpaces().forEach(s => s.conn !== 'online' && s.reconnect())
+    else checkAllSpacesHealth('resume')
   })
   setInterval(sharePresence, 120_000)
   setTimeout(sharePresence, 3000)
 
-  window.addEventListener('online', reconnectAll)
+  window.addEventListener('online', () => checkAllSpacesHealth('network'))
 
   if (nativeBridge) {
     const bridge = nativeBridge
+    let lastKeepAliveWant: boolean | null = null
+    let lastBgConfigKey = ''
+    let lastStatusKey = ''
+
+    const syncKeepAliveStatus = () => {
+      const list = allSpaces()
+      if (!list.length) return
+      const onlineCount = list.filter(s => s.online).length
+      const activeName = list.find(s => s.online)?.peerProfile().name ?? list[0].peerProfile().name
+      const title = onlineCount > 0 ? `Connected to ${activeName}` : `Listening for ${activeName}…`
+      const text = onlineCount > 0 ? 'Ready for instant messages and calls' : 'Reconnecting in background automatically'
+      const key = `${title}|${text}`
+      if (key === lastStatusKey) return
+      lastStatusKey = key
+      bridge.updateKeepAliveStatus({title, text}).catch(() => {})
+    }
+
+    const syncBgConfig = async () => {
+      const s = settings.get()
+      const list = allSpaces()
+      const ntfyTopics = s.ntfyEnabled ? await Promise.all(list.map(sp => ntfyTopicFor(sp, sp.me))) : []
+      const key = JSON.stringify({k: s.keepAlive, n: s.ntfyEnabled, srv: s.ntfyServer, t: ntfyTopics})
+      if (key === lastBgConfigKey) return
+      lastBgConfigKey = key
+      bridge.configureBackground({keepAlive: s.keepAlive, ntfyEnabled: s.ntfyEnabled, ntfyServer: s.ntfyServer, ntfyTopics}).catch(() => {})
+    }
+
     // Stay reachable in the background (foreground service) whenever there's at least one pair.
     const syncKeepAlive = () => {
       const want = settings.get().keepAlive && identity.get().pairs.length > 0
       const inCall = allSpaces().some(s => s.call.state.phase === 'active')
-      if (inCall) return
-      ;(want ? bridge.startKeepAlive() : bridge.stopKeepAlive()).catch(() => {})
+      if (!inCall && want !== lastKeepAliveWant) {
+        lastKeepAliveWant = want
+        ;(want ? bridge.startKeepAlive() : bridge.stopKeepAlive()).catch(() => {})
+      }
+      syncBgConfig()
+      syncKeepAliveStatus()
     }
+
+    onSpaceCreated(space => {
+      space.subscribe(syncKeepAliveStatus)
+    })
+
     syncKeepAlive()
     settings.subscribe(syncKeepAlive)
     identity.subscribe(syncKeepAlive)
-    onAppVisibility(h => !h && syncKeepAlive())
+    onAppVisibility(h => {
+      if (!h) {
+        lastKeepAliveWant = null
+        syncKeepAlive()
+      }
+    })
+
+    // Native KeepAliveService wakes WebView JS loop every 25s, on network changes, screen-on, and ntfy pings.
+    bridge.addListener('keepAliveTick', ({reason}) => {
+      const r = reason === 'network' || reason === 'ntfy' || reason === 'screen' ? reason : 'tick'
+      checkAllSpacesHealth(r)
+      sharePresence()
+      syncKeepAliveStatus()
+    })
 
     // Tapped message/missed-call notifications open the relevant screen.
     bridge.addListener('openRoute', ({route}) => {

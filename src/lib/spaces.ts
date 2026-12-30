@@ -1,7 +1,8 @@
 import {useSyncExternalStore} from 'react'
+import {getRelaySockets, resumeRelayReconnection} from 'trystero'
 import {identity, type PairRecord} from './identity'
 import {settings} from './settings'
-import {Space} from './space'
+import {Space, type HealthReason} from './space'
 import {createStore} from './store'
 
 const spaces = new Map<string, Space>()
@@ -82,3 +83,26 @@ export const useSpaceVersion = (space: Space | null) =>
 const noopSub = () => () => {}
 
 export const reconnectAll = () => spaces.forEach(s => s.reconnect())
+
+export const checkAllSpacesHealth = (reason: HealthReason = 'tick') => {
+  const list = allSpaces()
+  if (!list.length) return
+  if (reason === 'network' && list.every(s => !s.online)) {
+    try {
+      resumeRelayReconnection()
+      const socks = (getRelaySockets() ?? {}) as Record<string, WebSocket | undefined>
+      Object.values(socks).forEach(sock => {
+        if (sock && (sock.readyState === 1 || sock.readyState === 0)) {
+          try {
+            sock.close()
+          } catch {
+            /* ignore */
+          }
+        }
+      })
+    } catch {
+      /* ignore */
+    }
+  }
+  list.forEach(s => s.checkHealth(reason))
+}

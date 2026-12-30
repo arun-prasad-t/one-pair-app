@@ -2,7 +2,7 @@ import {useEffect, useId, useMemo, useRef, useState} from 'react'
 import {Camera, Clock, FolderDown, FolderOpen, Heart, Image as ImageIcon, Pencil, Plus, RefreshCw, Smile, Sparkles, Star, Trash2, X} from 'lucide-react'
 import {MediaImg, Seg, Sheet} from './ui'
 import {STICKERS} from '../lib/content'
-import {compressSticker, pickFiles, pickFolderFiles, renderTextSticker, type StickerPalette, type StickerShape} from '../lib/media'
+import {compressSticker, isAnimatedMediaBlob, pickFiles, pickFolderFiles, renderTextSticker, type StickerPalette, type StickerShape} from '../lib/media'
 import {nativeBridge, type NativeStickerFolder} from '../lib/native'
 import {toast} from '../lib/notify'
 import type {Space} from '../lib/space'
@@ -166,16 +166,21 @@ export const StickerMakerSheet = ({
   onClose,
   space,
   onCreated,
-  onOpenImport
+  onOpenImport,
+  initialFile,
+  initialMode
 }: {
   open: boolean
   onClose: () => void
   space: Space
   onCreated?: (item: CustomSticker, sendNow: boolean) => void
   onOpenImport?: () => void
+  initialFile?: File | null
+  initialMode?: 'photo' | 'badge'
 }) => {
-  const [mode, setMode] = useState<'photo' | 'badge'>('badge')
-  const [file, setFile] = useState<Blob | null>(null)
+  const [mode, setMode] = useState<'photo' | 'badge'>(initialMode ?? 'badge')
+  const [file, setFile] = useState<Blob | null>(initialFile ?? null)
+  const [isAnimated, setIsAnimated] = useState(false)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [shape, setShape] = useState<StickerShape>('rounded')
   const [caption, setCaption] = useState('')
@@ -185,16 +190,45 @@ export const StickerMakerSheet = ({
 
   useEffect(() => {
     if (!open) return
+    if (initialFile) {
+      setFile(initialFile)
+      setMode('photo')
+    } else if (initialMode) {
+      setMode(initialMode)
+    }
+  }, [open, initialFile, initialMode])
+
+  useEffect(() => {
+    if (!file) {
+      setIsAnimated(false)
+      return
+    }
+    let live = true
+    isAnimatedMediaBlob(file)
+      .then(res => live && setIsAnimated(res.animated))
+      .catch(() => live && setIsAnimated(false))
+    return () => {
+      live = false
+    }
+  }, [file])
+
+  useEffect(() => {
+    if (!open) return
     let live = true
     let url: string | null = null
     if (mode === 'photo' && file) {
-      compressSticker(file, {shape, caption})
-        .then(({blob}) => {
-          if (!live) return
-          url = URL.createObjectURL(blob)
-          setPreviewUrl(url)
-        })
-        .catch(() => {})
+      if (isAnimated) {
+        url = URL.createObjectURL(file)
+        setPreviewUrl(url)
+      } else {
+        compressSticker(file, {shape, caption})
+          .then(({blob}) => {
+            if (!live) return
+            url = URL.createObjectURL(blob)
+            setPreviewUrl(url)
+          })
+          .catch(() => {})
+      }
     } else if (mode === 'badge') {
       renderTextSticker({emoji, text: caption, palette})
         .then(({blob}) => {
@@ -210,10 +244,10 @@ export const StickerMakerSheet = ({
       live = false
       if (url) URL.revokeObjectURL(url)
     }
-  }, [open, mode, file, shape, caption, emoji, palette])
+  }, [open, mode, file, isAnimated, shape, caption, emoji, palette])
 
   const pick = async (camera: boolean) => {
-    const [f] = await pickFiles('image/*', false, camera ? 'environment' : undefined)
+    const [f] = await pickFiles(camera ? 'image/*' : 'image/*,.gif,.webp', false, camera ? 'environment' : undefined)
     if (f) {
       setFile(f)
       setMode('photo')
@@ -225,16 +259,19 @@ export const StickerMakerSheet = ({
     if (mode === 'badge' && !caption.trim() && !emoji) return
     setBusy(true)
     try {
-      const {blob} = mode === 'photo' ? await compressSticker(file!, {shape, caption}) : await renderTextSticker({emoji, text: caption, palette})
-      const mediaId = await space.addMedia(blob, caption.trim() || 'sticker')
-      const item = space.addSticker(mediaId, blob.type || 'image/webp', caption.trim() || undefined)
+      const out =
+        mode === 'photo'
+          ? await compressSticker(file!, {shape, caption: isAnimated ? undefined : caption})
+          : {...(await renderTextSticker({emoji, text: caption, palette})), animated: false, mime: 'image/webp'}
+      const mediaId = await space.addMedia(out.blob, caption.trim() || (out.animated ? 'sticker.gif' : 'sticker.webp'))
+      const item = space.addSticker(mediaId, out.mime || out.blob.type || 'image/webp', caption.trim() || undefined, out.animated ? shape : undefined)
       toast({title: sendNow ? 'Sticker saved & sent' : 'Added to your stickers'})
       setCaption('')
       setFile(null)
       onCreated?.(item, sendNow)
       onClose()
-    } catch {
-      toast({title: 'Could not create sticker'})
+    } catch (e) {
+      toast({title: 'Could not create sticker', body: (e as Error)?.message})
     } finally {
       setBusy(false)
     }
@@ -250,13 +287,20 @@ export const StickerMakerSheet = ({
           onChange={setMode}
           options={[
             ['badge', <><Sparkles size={14} aria-hidden="true" /> Text badge</>],
-            ['photo', <><ImageIcon size={14} aria-hidden="true" /> From photo</>]
+            ['photo', <><ImageIcon size={14} aria-hidden="true" /> Photo / GIF</>]
           ]}
         />
 
-        <div className="sticker-maker-preview">
+        <div className="sticker-maker-preview" style={{position: 'relative'}}>
+          {mode === 'photo' && isAnimated && previewUrl && (
+            <span className="gif-badge preview">Animated GIF</span>
+          )}
           {previewUrl ? (
-            <img src={previewUrl} alt="Sticker preview" />
+            <img
+              src={previewUrl}
+              alt="Sticker preview"
+              className={mode === 'photo' && isAnimated ? cx(`stk-shape-${shape}`) : undefined}
+            />
           ) : (
             <div className="col center" style={{gap: 8, alignItems: 'center'}}>
               <ImageIcon size={28} className="muted" aria-hidden="true" />
@@ -276,9 +320,13 @@ export const StickerMakerSheet = ({
               </button>
             </div>
             <div className="chips">
-              {(['rounded', 'circle', 'square'] as StickerShape[]).map(sh => (
+              {([
+                ['rounded', 'Rounded'],
+                ['circle', 'Circle'],
+                ['square', isAnimated ? 'Original' : 'Square']
+              ] as [StickerShape, string][]).map(([sh, label]) => (
                 <button key={sh} type="button" className={cx('chip', shape === sh && 'on')} aria-pressed={shape === sh} onClick={() => setShape(sh)}>
-                  {sh[0].toUpperCase() + sh.slice(1)}
+                  {label}
                 </button>
               ))}
             </div>
@@ -310,7 +358,7 @@ export const StickerMakerSheet = ({
 
         <input
           className="input"
-          placeholder={mode === 'badge' ? 'Sticker text (e.g. On my way!)' : 'Caption (optional)'}
+          placeholder={mode === 'badge' ? 'Sticker text (e.g. On my way!)' : isAnimated ? 'Label (optional)' : 'Caption (optional)'}
           value={caption}
           maxLength={28}
           onChange={e => setCaption(e.target.value)}
@@ -609,7 +657,10 @@ export const StickerTray = ({
       if (!item) return null
       return (
         <button key={tok} type="button" className="sticker-cell" onClick={() => onSendCustom(item)} aria-label={item.label || 'Custom sticker'}>
-          <MediaImg id={item.mediaId} style={{width: 68, height: 68, objectFit: 'contain', borderRadius: 12}} />
+          <span className="custom-stk-wrap">
+            <MediaImg id={item.mediaId} className={cx('custom-stk-thumb', item.shape && `stk-shape-${item.shape}`)} />
+            {item.mime === 'image/gif' && <span className="stk-gif-tag">GIF</span>}
+          </span>
         </button>
       )
     }
@@ -764,7 +815,10 @@ export const StickerTray = ({
               {customList.map(item => (
                 <div key={item.id} className="sticker-cell-wrap">
                   <button type="button" className="sticker-cell" onClick={() => !managing && onSendCustom(item)} aria-label={item.label || 'Custom sticker'}>
-                    <MediaImg id={item.mediaId} style={{width: 68, height: 68, objectFit: 'contain', borderRadius: 12}} />
+                    <span className="custom-stk-wrap">
+                      <MediaImg id={item.mediaId} className={cx('custom-stk-thumb', item.shape && `stk-shape-${item.shape}`)} />
+                      {item.mime === 'image/gif' && <span className="stk-gif-tag">GIF</span>}
+                    </span>
                   </button>
                   {managing && (
                     <button

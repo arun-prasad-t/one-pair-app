@@ -1085,6 +1085,8 @@
     animation: fade 0.18s;
   }
   .viewer img, .viewer video {
+    position: relative;
+    z-index: 1;
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
@@ -1096,6 +1098,61 @@
     color: #fff;
     background: rgba(255, 255, 255, 0.16);
     border-color: rgba(255, 255, 255, 0.22);
+    z-index: 4;
+  }
+  .viewer-counter {
+    position: absolute;
+    top: calc(var(--safe-top) + 18px);
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 650;
+    color: #fff;
+    background: rgba(20, 14, 28, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    z-index: 4;
+  }
+  .viewer-nav {
+    position: absolute;
+    top: calc(50% - 22px);
+    color: #fff;
+    background: rgba(20, 14, 28, 0.62);
+    border-color: rgba(255, 255, 255, 0.22);
+    z-index: 4;
+  }
+  .viewer-nav.prev {
+    left: 12px;
+  }
+  .viewer-nav.next {
+    right: 12px;
+  }
+  .viewer-nav:disabled {
+    opacity: 0.3;
+    pointer-events: none;
+  }
+  .viewer-actions {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: calc(var(--safe-bottom) + 20px);
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    z-index: 4;
+  }
+  .viewer-actions .btn {
+    background: rgba(28, 22, 38, 0.86);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    backdrop-filter: blur(12px);
+  }
+  .viewer-actions .btn.primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: transparent;
   }
 
   .spinner {
@@ -1824,9 +1881,119 @@
   .composer-extra {
     padding: 12px 10px 8px;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 6px;
     border-bottom: 1px solid var(--border);
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  .gif-wrap {
+    position: relative;
+    display: block;
+    line-height: 0;
+  }
+  .gif-badge {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 0.04em;
+    color: #fff;
+    background: rgba(18, 12, 28, 0.76);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    pointer-events: none;
+    line-height: 1.3;
+    z-index: 2;
+  }
+  .gif-badge.preview {
+    top: 10px;
+    left: 10px;
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+  .stk-shape-rounded {
+    border-radius: 22px;
+    overflow: hidden;
+  }
+  .stk-shape-circle {
+    border-radius: 50%;
+    aspect-ratio: 1;
+    object-fit: cover !important;
+    overflow: hidden;
+  }
+  .stk-shape-square {
+    border-radius: 4px;
+  }
+  .custom-stk-wrap {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 68px;
+    height: 68px;
+  }
+  .custom-stk-thumb {
+    width: 68px;
+    height: 68px;
+    object-fit: contain;
+    border-radius: 12px;
+  }
+  .custom-stk-thumb.stk-shape-circle {
+    border-radius: 50%;
+    object-fit: cover;
+  }
+  .custom-stk-thumb.stk-shape-rounded {
+    border-radius: 14px;
+  }
+  .stk-gif-tag {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    font-size: 9px;
+    font-weight: 750;
+    line-height: 1.25;
+    color: #fff;
+    background: rgba(18, 12, 28, 0.8);
+    pointer-events: none;
+  }
+  .sticker-preview-stage {
+    width: 100%;
+    height: 196px;
+    border-radius: 18px;
+    display: grid;
+    place-items: center;
+    position: relative;
+    background-color: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .sticker-preview-stage img {
+    width: 168px;
+    height: 168px;
+    object-fit: contain;
+  }
+  .file-retry-pill {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 14px;
+    background: var(--surface-2);
+    color: var(--text-2);
+    border: 1px dashed var(--border-2);
   }
   .composer-extra button {
     display: flex;
@@ -2489,6 +2656,160 @@
     object-fit: cover;
     margin-top: 10px;
   }
+  .mem-carousel {
+    position: relative;
+    margin-top: 10px;
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .mem-carousel-track {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    touch-action: manipulation;
+    scrollbar-width: none;
+    border-radius: 14px;
+  }
+  .mem-carousel-track::-webkit-scrollbar {
+    display: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .mem-carousel-track {
+      scroll-behavior: smooth;
+    }
+  }
+  .mem-carousel-slide {
+    flex: 0 0 100%;
+    scroll-snap-align: center;
+    aspect-ratio: 4 / 3;
+    max-height: 260px;
+    overflow: hidden;
+    background: var(--surface-2);
+  }
+  .mem-carousel-slide button {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+  }
+  .mem-carousel-slide img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .mem-carousel-controls {
+    position: absolute;
+    inset: 0 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .mem-carousel-controls button {
+    pointer-events: auto;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: rgba(18, 12, 28, 0.62);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    touch-action: manipulation;
+  }
+  .mem-carousel-controls button:disabled {
+    opacity: 0.28;
+    pointer-events: none;
+  }
+  .mem-carousel-count {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 650;
+    color: #fff;
+    background: rgba(18, 12, 28, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    pointer-events: none;
+    z-index: 2;
+  }
+  .mem-carousel-dots {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 2px;
+    margin-top: 6px;
+  }
+  .mem-carousel-dots button {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 8px 5px;
+    display: grid;
+    place-items: center;
+    background: transparent;
+    cursor: pointer;
+  }
+  .mem-carousel-dots button i {
+    display: block;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--text-2) 48%, transparent);
+    transition: width 0.16s var(--ease), background 0.16s var(--ease);
+  }
+  .mem-carousel-dots button[aria-current="true"] i {
+    width: 18px;
+    background: var(--accent-fg);
+  }
+  .mem-edit-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .mem-edit-thumb {
+    position: relative;
+    aspect-ratio: 1;
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .mem-edit-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .mem-edit-del {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: rgba(18, 12, 28, 0.78);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+  }
+  .mem-cover-tag {
+    position: absolute;
+    left: 4px;
+    bottom: 4px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    font-size: 10px;
+    font-weight: 700;
+    color: #fff;
+    background: rgba(18, 12, 28, 0.78);
+    pointer-events: none;
+  }
   .gallery {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -3142,7 +3463,7 @@
     .card, .btn, .chip, .tabbar, .list-row .ico, .touch-btn, .ttt button, .choice, .cal-cell.sel, .cal-cell.today, .sticker-cell.create, .composer-pill {
       border: 1px solid CanvasText;
     }
-    .tab.on, .chip.on, .choice.mine, .ttt button.win, .cal-cell.sel, .sticker-tab.on {
+    .tab.on, .chip.on, .choice.mine, .ttt button.win, .cal-cell.sel, .sticker-tab.on, .mem-carousel-dots button[aria-current="true"] i {
       outline: 2px solid Highlight;
       outline-offset: -2px;
     }
