@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <!-- Steam wisps -->
+    <path
+        android:pathData="M24,19 C22,16 26,13.5 24,10.5"
+        android:strokeColor="#C8A8F0"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M32,17 C30,13.5 34,11 32,7.5"
+        android:strokeColor="#D9A066"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M40,19 C38,16 42,13.5 40,10.5"
+        android:strokeColor="#C8A8F0"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round" />
+    <!-- Cup handle -->
+    <path
+        android:pathData="M46,28 L49.5,28 A6.5,6.5 0 0,1 49.5,41 L45,41"
+        android:strokeColor="#F4EFFA"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Cup body -->
+    <path
+        android:pathData="M16,25 L46,25 L43.6,42.5 A8,8 0 0,1 35.7,49.4 L26.3,49.4 A8,8 0 0,1 18.4,42.5 Z"
+        android:fillColor="#261E35"
+        android:strokeColor="#F4EFFA"
+        android:strokeWidth="3.2"
+        android:strokeLineJoin="round" />
+    <!-- Coffee fill -->
+    <path
+        android:pathData="M18.2,32 L43.8,32 L42.4,42 A6.8,6.8 0 0,1 35.6,47.8 L26.4,47.8 A6.8,6.8 0 0,1 19.6,42 Z"
+        android:fillColor="#6B3FA0" />
+    <!-- Crema highlight -->
+    <path
+        android:pathData="M17.5,25 A13.5,2.8 0 1,0 44.5,25 A13.5,2.8 0 1,0 17.5,25 Z"
+        android:fillColor="#D9A066"
+        android:strokeColor="#F4EFFA"
+        android:strokeWidth="2.4" />
+    <!-- Saucer -->
+    <path
+        android:pathData="M12,53.5 L50,53.5"
+        android:strokeColor="#F4EFFA"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M21,57 L41,57"
+        android:strokeColor="#9C8DB3"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round" />
+</vector>

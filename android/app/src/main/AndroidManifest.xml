@@ -44,6 +44,48 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".CaffeineWidget1x1"
+            android:exported="true"
+            android:label="@string/widget_caffeine_1x1_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="app.onepair.p2p.CAFFEINE_INC" />
+                <action android:name="app.onepair.p2p.CAFFEINE_DEC" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_caffeine_1x1_info" />
+        </receiver>
+
+        <receiver
+            android:name=".CaffeineWidget2x2"
+            android:exported="true"
+            android:label="@string/widget_caffeine_2x2_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="app.onepair.p2p.CAFFEINE_INC" />
+                <action android:name="app.onepair.p2p.CAFFEINE_DEC" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_caffeine_2x2_info" />
+        </receiver>
+
+        <receiver
+            android:name=".CaffeineWidget4x4"
+            android:exported="true"
+            android:label="@string/widget_caffeine_4x4_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="app.onepair.p2p.CAFFEINE_INC" />
+                <action android:name="app.onepair.p2p.CAFFEINE_DEC" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_caffeine_4x4_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

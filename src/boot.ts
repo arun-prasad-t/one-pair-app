@@ -1,4 +1,5 @@
 import {burst} from './components/Fx'
+import {adjustCaffeineAllSpaces, buildWidgetSnapshot} from './lib/caffeine'
 import {TOUCHES} from './lib/content'
 import {identity} from './lib/identity'
 import {back, nav, openRoute, type Route} from './lib/nav'
@@ -11,7 +12,8 @@ import {settings} from './lib/settings'
 import {allSpaces, checkAllSpacesHealth, onSpaceCreated, syncSpaces} from './lib/spaces'
 import {playHeart, playPop} from './lib/sound'
 import type {Space} from './lib/space'
-import type {DailyEntry, DailyPhoto, Loc, Mood, Msg, Note, SpecialDay} from './lib/types'
+import type {CaffeineEntry, DailyEntry, DailyPhoto, Loc, Mood, Msg, Note, SpecialDay} from './lib/types'
+import {todayKey} from './lib/util'
 
 const NOTIFIED_IDS_KEY = 'onepair.notifiedIdsV1'
 const MAX_NOTIFIED_IDS = 200
@@ -77,6 +79,38 @@ export const bootstrap = () => {
 
   const notifiedStore = loadNotifiedIds()
 
+  const syncAllWidgets = () => {
+    if (!nativeBridge) return
+    const list = allSpaces()
+    if (!list.length) return
+    const cfg = settings.get()
+    const target = list.find(s => s.pair.id === cfg.activePairId) ?? list[0]
+    const snap = buildWidgetSnapshot(target, cfg.caffeineGoal, cfg.caffeineMgPerCup)
+    nativeBridge.syncCaffeineWidgets({snapshot: JSON.stringify(snap)}).catch(() => {})
+  }
+
+  let drainingCaffeine = false
+  const drainNativeCaffeine = async () => {
+    if (!nativeBridge || drainingCaffeine) return
+    const list = allSpaces()
+    if (!list.length) return
+    drainingCaffeine = true
+    try {
+      const {deltas} = await nativeBridge.drainCaffeineDeltas()
+      if (deltas?.length) {
+        const mg = settings.get().caffeineMgPerCup
+        for (const item of deltas) {
+          if (item?.day && item.delta) adjustCaffeineAllSpaces(list, item.day, item.delta, mg)
+        }
+        syncAllWidgets()
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      drainingCaffeine = false
+    }
+  }
+
   const emitAlert = (space: Space, dedupeKey: string, alertedKeys: Set<string>, title: string, body: string, route: Route, emoji?: string) => {
     if (!settings.get().activityAlerts) return
     if (alertedKeys.has(dedupeKey)) return
@@ -102,6 +136,7 @@ export const bootstrap = () => {
     let lastLocSharing = false
     let lastListAlertAt = 0
     const lastGameSig = new Map<string, string>()
+    const lastCoffeeCount = new Map<string, number>()
 
     const persistSeen = () => {
       notifiedStore[space.pair.id] = [...seenIds].slice(-MAX_NOTIFIED_IDS)
@@ -139,8 +174,12 @@ export const bootstrap = () => {
           /* ignore */
         }
       })
+      space.caffeine.forEach((entry, key) => {
+        if (key.endsWith(`|${space.peer}`)) lastCoffeeCount.set(key, entry?.count ?? 0)
+      })
       persistSeen()
       armed = true
+      drainNativeCaffeine().then(syncAllWidgets)
     })
 
     // Incoming messages: persisted dedupe + batch coalescing (no 60s cutoff dropping delayed messages).
@@ -435,6 +474,45 @@ export const bootstrap = () => {
         alertActivity(space, `loc:${loc?.ts ?? Date.now()}`, `${name} shared live location`, 'Tap to open the map.', {pairId: space.pair.id, tab: 'more', sub: 'map'}, '📍')
       }
     })
+
+    // Caffeine tracker: keep home-screen widgets synced & notify partner on new coffee logs
+    space.caffeine.observe(ev => {
+      if (!armed) return
+      if (ev.transaction.local) {
+        syncAllWidgets()
+        ev.changes.keys.forEach((change, key) => {
+          if (change.action === 'delete' || !key.endsWith(`|${space.me}`)) return
+          const entry = space.caffeine.get(key) as CaffeineEntry | undefined
+          if (entry && entry.count > 0) {
+            pingLocal(`${myName()} logged coffee #${entry.count} today`)
+          }
+        })
+        return
+      }
+      if (ev.transaction.origin !== 'remote') return
+      syncAllWidgets()
+      const name = space.peerProfile().name || 'Your pair'
+      ev.changes.keys.forEach((change, key) => {
+        if (change.action === 'delete' || !key.endsWith(`|${space.peer}`)) return
+        const entry = space.caffeine.get(key) as CaffeineEntry | undefined
+        const nextCount = entry?.count ?? 0
+        const prevCount = lastCoffeeCount.get(key) ?? 0
+        lastCoffeeCount.set(key, nextCount)
+        if (nextCount > prevCount && nextCount > 0) {
+          const dayKey = key.split('|')[0]
+          if (dayKey === todayKey()) {
+            alertActivity(
+              space,
+              `coffee:${dayKey}:${nextCount}`,
+              `${name} logged a coffee`,
+              `${nextCount} ${nextCount === 1 ? 'cup' : 'cups'} today`,
+              {pairId: space.pair.id, tab: 'more', sub: 'caffeine'},
+              '☕'
+            )
+          }
+        }
+      })
+    })
   })
 
   syncSpaces()
@@ -515,12 +593,16 @@ export const bootstrap = () => {
     })
 
     syncKeepAlive()
-    settings.subscribe(syncKeepAlive)
+    settings.subscribe(() => {
+      syncKeepAlive()
+      syncAllWidgets()
+    })
     identity.subscribe(syncKeepAlive)
     onAppVisibility(h => {
       if (!h) {
         lastKeepAliveWant = null
         syncKeepAlive()
+        drainNativeCaffeine().then(syncAllWidgets)
       }
     })
 
@@ -530,6 +612,11 @@ export const bootstrap = () => {
       checkAllSpacesHealth(r)
       sharePresence()
       syncKeepAliveStatus()
+    })
+
+    // Home-screen widget + / - tap: drain the authoritative pending queue so taps are never double-counted.
+    bridge.addListener('caffeineDelta', () => {
+      drainNativeCaffeine()
     })
 
     // Tapped message/missed-call notifications open the relevant screen.

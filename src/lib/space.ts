@@ -3,12 +3,13 @@ import {IndexeddbPersistence} from 'y-indexeddb'
 import {getRelaySockets, joinRoom, resumeRelayReconnection, type Room, type MessageAction} from 'trystero'
 import {hkdf, hkdfHex, hmacHex, timingSafeEqual} from './crypto'
 import {identity, type PairRecord, type Profile} from './identity'
-import {iceServers} from './settings'
+import {iceServers, settings} from './settings'
 import {getMedia, hasMedia, putMedia} from './idb'
 import {fromB64, todayKey, toHex, uid} from './util'
 import {dayMediaIds} from './days'
 import {CallController} from './call'
 import type {
+  CaffeineEntry,
   CustomSticker,
   DailyEntry,
   DailyPhoto,
@@ -57,6 +58,7 @@ export class Space {
   readonly games = this.doc.getMap<unknown>('games')
   readonly doodle = this.doc.getArray<Stroke>('doodle')
   readonly locations = this.doc.getMap<Loc>('locations')
+  readonly caffeine = this.doc.getMap<CaffeineEntry>('caffeine')
 
   // live (non-persisted) state
   conn: ConnState = 'offline'
@@ -611,6 +613,36 @@ export class Space {
     const key = todayKey()
     const cur = this.daily.get(key) ?? {q: question, answers: {}}
     this.daily.set(key, {...cur, answers: {...cur.answers, [this.me]: {text, ts: Date.now()}}})
+  }
+
+  getCaffeine(dayKey: string, deviceId = this.me): CaffeineEntry | undefined {
+    return this.caffeine.get(`${dayKey}|${deviceId}`)
+  }
+
+  setCaffeine(dayKey: string, count: number, mgPerCup = settings.get().caffeineMgPerCup) {
+    const next = Math.max(0, Math.min(50, Math.round(count)))
+    const cur = this.getCaffeine(dayKey, this.me)
+    const prevCount = cur?.count ?? 0
+    const logs = [...(cur?.logs ?? [])]
+    const now = Date.now()
+    if (next > prevCount) {
+      for (let i = 0; i < next - prevCount; i++) logs.push(now)
+    } else if (next < prevCount) {
+      logs.splice(Math.max(0, logs.length - (prevCount - next)))
+    }
+    const trimmedLogs = logs.slice(-32)
+    this.caffeine.set(`${dayKey}|${this.me}`, {
+      count: next,
+      mg: next * mgPerCup,
+      logs: trimmedLogs,
+      by: this.me,
+      ts: now
+    })
+  }
+
+  adjustCaffeine(dayKey: string, delta: number, mgPerCup = settings.get().caffeineMgPerCup) {
+    const cur = this.getCaffeine(dayKey, this.me)
+    this.setCaffeine(dayKey, (cur?.count ?? 0) + delta, mgPerCup)
   }
 
   myProfile() {

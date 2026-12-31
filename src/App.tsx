@@ -29,6 +29,7 @@ const Daily = lazy(() => import('./screens/Daily'))
 const PhotoOfDay = lazy(() => import('./screens/PhotoOfDay'))
 const Games = lazy(() => import('./screens/Games'))
 const CallOverlay = lazy(() => import('./screens/Call'))
+const Caffeine = lazy(() => import('./screens/Caffeine'))
 
 const useDark = () => {
   const scheme = settings.use(s => s.scheme)
@@ -144,6 +145,8 @@ const SubScreen = ({sub}: {sub: Sub}) => {
     case 'game-tod':
     case 'game-tot':
       return <Games game={sub} />
+    case 'caffeine':
+      return <Caffeine />
     default:
       return null
   }

@@ -4,4 +4,12 @@
     <string name="title_activity_main">OnePair</string>
     <string name="package_name">app.onepair.p2p</string>
     <string name="custom_url_scheme">app.onepair.p2p</string>
+    <string name="widget_caffeine_1x1_label">Caffeine 1×1</string>
+    <string name="widget_caffeine_1x1_desc">Compact coffee counter with + and − buttons synced with OnePair.</string>
+    <string name="widget_caffeine_2x2_label">Caffeine 2×2</string>
+    <string name="widget_caffeine_2x2_desc">Daily coffee cup goal, mg estimate, weekly count, and + / − buttons.</string>
+    <string name="widget_caffeine_4x4_label">Caffeine 4×4</string>
+    <string name="widget_caffeine_4x4_desc">Full caffeine dashboard with week/month/year stats, 7-day strip, and + / − buttons.</string>
+    <string name="widget_btn_add">Add coffee cup</string>
+    <string name="widget_btn_remove">Remove coffee cup</string>
 </resources>

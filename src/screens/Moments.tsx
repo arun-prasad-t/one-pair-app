@@ -16,6 +16,7 @@ import {
   MessageCircle,
   MessageSquareQuote,
   Mic,
+  Minus,
   Pencil,
   Phone,
   Plus,
@@ -25,7 +26,9 @@ import {
   Users,
   X
 } from 'lucide-react'
+import {CoffeeCupSvg} from '../components/CoffeeSvg'
 import {EmojiPicker, Empty, flashEl, MediaImg, Seg, Sheet, Switch, useFocusTarget, Viewer, type ViewerItem} from '../components/ui'
+import {adjustCaffeineAllSpaces, caffeineStats} from '../lib/caffeine'
 import {
   dayNumberTogether,
   hasActivity,
@@ -40,8 +43,9 @@ import {dayMediaIds, daysTogether, onThisDay, upcoming} from '../lib/days'
 import type {Mode} from '../lib/identity'
 import {compressImage, pickFiles} from '../lib/media'
 import {openRoute} from '../lib/nav'
+import {settings} from '../lib/settings'
 import type {Space} from '../lib/space'
-import {useActiveSpace, useSpaceVersion} from '../lib/spaces'
+import {allSpaces, useActiveSpace, useSpaceVersion} from '../lib/spaces'
 import type {DayKind, SpecialDay} from '../lib/types'
 import {cx, fmtDuration, fmtTime, parseDateKey, todayKey, uid} from '../lib/util'
 
@@ -386,6 +390,8 @@ export default function Moments() {
     const grid = monthGrid(calYear, calMonth)
     const stats = monthStats(calIndex, calYear, calMonth)
     const latest = latestActiveDay(calIndex)
+    const cafCfg = settings.get()
+    const cafStats = caffeineStats(space, space.me, cafCfg.caffeineMgPerCup)
     return {
       since: space.meta.get('since') as string | undefined,
       mode: (space.meta.get('mode') as Mode) ?? 'friends',
@@ -396,7 +402,10 @@ export default function Moments() {
       monthEvents,
       grid,
       stats,
-      latest
+      latest,
+      cafStats,
+      cafGoal: cafCfg.caffeineGoal,
+      cafMgPerCup: cafCfg.caffeineMgPerCup
     }
   }, [space, v, calYear, calMonth])
 
@@ -468,6 +477,7 @@ export default function Moments() {
     if (s?.daily) parts.push('question')
     if (s?.messages?.count) parts.push(`${s.messages.count} message${s.messages.count > 1 ? 's' : ''}`)
     if (s?.notes.length) parts.push(`${s.notes.length} letter${s.notes.length > 1 ? 's' : ''}`)
+    if (s?.caffeine?.mine) parts.push(`${s.caffeine.mine} coffee${s.caffeine.mine > 1 ? 's' : ''}`)
     const label = parseDateKey(key).toLocaleDateString([], {weekday: 'short', month: 'long', day: 'numeric', year: 'numeric'})
     return parts.length ? `${label} — ${parts.join(', ')}` : label
   }
@@ -535,6 +545,7 @@ export default function Moments() {
                 const hasMemOrPhoto = !!(s?.days.length || s?.photos.mine || s?.photos.theirs || s?.messages?.media.length)
                 const hasPromptOrNote = !!(s?.daily || s?.notes.length)
                 const hasTalkOrMood = !!((s?.messages && (s.messages.count || s.messages.calls.length || s.messages.touches.length)) || s?.moods.length || s?.listsDone.length)
+                const hasCoffee = !!((s?.caffeine?.mine ?? 0) > 0 || (s?.caffeine?.theirs ?? 0) > 0)
                 const hasSpecial = evs.length > 0 || !!s?.days.some(d => d.kind !== 'memory')
 
                 return (
@@ -559,6 +570,7 @@ export default function Moments() {
                       {hasMemOrPhoto && <i className="dot-mem" />}
                       {hasPromptOrNote && <i className="dot-note" />}
                       {hasTalkOrMood && <i className="dot-chat" />}
+                      {hasCoffee && <i className="dot-coffee" />}
                     </span>
                   </button>
                 )
@@ -570,12 +582,14 @@ export default function Moments() {
                 <span><i className="dot-mem" /> Memory / photo</span>
                 <span><i className="dot-note" /> Question / letter</span>
                 <span><i className="dot-chat" /> Chat / mood</span>
+                <span><i className="dot-coffee" /> Coffee</span>
               </div>
               <div className="tiny muted tabular" style={{marginTop: 6}}>
                 {data.stats.activeDays} active {data.stats.activeDays === 1 ? 'day' : 'days'}
                 {data.stats.photos > 0 ? ` · ${data.stats.photos} ${data.stats.photos === 1 ? 'photo' : 'photos'}` : ''}
                 {data.stats.questions > 0 ? ` · ${data.stats.questions} ${data.stats.questions === 1 ? 'question' : 'questions'}` : ''}
                 {data.stats.messages > 0 ? ` · ${data.stats.messages} msgs` : ''}
+                {data.stats.coffees > 0 ? ` · ${data.stats.coffees} ${data.stats.coffees === 1 ? 'coffee' : 'coffees'}` : ''}
               </div>
             </div>
           </section>
@@ -604,13 +618,20 @@ export default function Moments() {
                 <Empty icon={<CalendarHeart size={22} />} title="A quiet day">
                   Nothing was logged on {parseDateKey(selectedDay).toLocaleDateString([], {month: 'short', day: 'numeric', year: 'numeric'})}.
                 </Empty>
-                <div className="row" style={{justifyContent: 'center', marginTop: 4, flexWrap: 'wrap'}}>
+                <div className="row" style={{justifyContent: 'center', marginTop: 4, flexWrap: 'wrap', gap: 8}}>
                   <button
                     type="button"
                     className="btn sm"
                     onClick={() => setEditing({day: null, initialDate: selectedDay, initialKind: 'memory'})}
                   >
                     Add a memory for this day
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm outline"
+                    onClick={() => adjustCaffeineAllSpaces(allSpaces(), selectedDay, 1, data.cafMgPerCup)}
+                  >
+                    <Plus size={14} aria-hidden="true" /> Log coffee
                   </button>
                   {data.latest && data.latest !== selectedDay && (
                     <button type="button" className="btn sm ghost" onClick={() => jumpToDate(data.latest!)}>
@@ -884,12 +905,103 @@ export default function Moments() {
                     </div>
                   </div>
                 )}
+
+                {/* Daily Caffeine Card */}
+                {selSummary?.caffeine && (selSummary.caffeine.mine > 0 || selSummary.caffeine.theirs > 0) && (
+                  <div className="card caf-cal-card">
+                    <div className="row" style={{gap: 12}}>
+                      <CoffeeCupSvg
+                        size={42}
+                        fillRatio={Math.min(1, selSummary.caffeine.mine / Math.max(1, data.cafGoal))}
+                        steaming={selSummary.caffeine.mine > 0}
+                      />
+                      <div className="grow">
+                        <div className="row between">
+                          <span className="card-eyebrow">Caffeine</span>
+                          <button
+                            type="button"
+                            className="tiny accent-text"
+                            style={{fontWeight: 600}}
+                            onClick={() => openRoute({tab: 'more', sub: 'caffeine'})}
+                          >
+                            Week &amp; Year stats
+                          </button>
+                        </div>
+                        <div className="row" style={{alignItems: 'baseline', gap: 6, marginTop: 2}}>
+                          <strong className="tabular" style={{fontFamily: 'var(--font-display)', fontSize: 22}}>
+                            {selSummary.caffeine.mine}
+                          </strong>
+                          <span className="small muted">
+                            {selSummary.caffeine.mine === 1 ? 'cup' : 'cups'} · ~{selSummary.caffeine.mine * data.cafMgPerCup} mg
+                          </span>
+                        </div>
+                        {selSummary.caffeine.theirs > 0 && (
+                          <div className="tiny muted" style={{marginTop: 2}}>
+                            {peer.name}: {selSummary.caffeine.theirs} {selSummary.caffeine.theirs === 1 ? 'cup' : 'cups'}
+                          </div>
+                        )}
+                      </div>
+                      <div className="caf-stepper" role="group" aria-label={`Adjust coffee count for ${selDateLabel}`}>
+                        <button
+                          type="button"
+                          className="caf-step-btn"
+                          aria-label="Remove coffee"
+                          disabled={selSummary.caffeine.mine <= 0}
+                          onClick={() => adjustCaffeineAllSpaces(allSpaces(), selectedDay, -1, data.cafMgPerCup)}
+                        >
+                          <Minus size={16} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="caf-step-btn plus"
+                          aria-label="Add coffee"
+                          onClick={() => adjustCaffeineAllSpaces(allSpaces(), selectedDay, 1, data.cafMgPerCup)}
+                        >
+                          <Plus size={16} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                    {selSummary.caffeine.myLogs && selSummary.caffeine.myLogs.length > 0 && (
+                      <div className="caf-log-chips">
+                        {selSummary.caffeine.myLogs.slice(-8).map((ts, idx) => (
+                          <span key={`${ts}-${idx}`} className="caf-log-chip tabular">
+                            {fmtTime(ts)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </section>
         </>
       ) : (
         <>
+          <button
+            type="button"
+            className="card tap caf-timeline-card"
+            style={{width: '100%', textAlign: 'left', marginBottom: 12}}
+            onClick={() => openRoute({tab: 'more', sub: 'caffeine'})}
+          >
+            <div className="row" style={{gap: 12}}>
+              <CoffeeCupSvg
+                size={40}
+                fillRatio={Math.min(1, data.cafStats.todayCount / Math.max(1, data.cafGoal))}
+                steaming={data.cafStats.todayCount > 0}
+              />
+              <div className="grow">
+                <div className="card-eyebrow">Caffeine overview</div>
+                <div className="small muted tabular" style={{marginTop: 2}}>
+                  <b style={{color: 'var(--text)'}}>{data.cafStats.todayCount}</b> today ·{' '}
+                  <b style={{color: 'var(--text)'}}>{data.cafStats.weekTotal}</b> week ·{' '}
+                  <b style={{color: 'var(--text)'}}>{data.cafStats.yearTotal}</b> in {data.cafStats.year}
+                </div>
+              </div>
+              <ChevronRight size={17} className="muted" aria-hidden="true" />
+            </div>
+          </button>
+
           <button type="button" className="card tap" style={{width: '100%', textAlign: 'left'}} onClick={() => setSinceOpen(true)}>
             <div className="row">
               <div className="day-card grow">

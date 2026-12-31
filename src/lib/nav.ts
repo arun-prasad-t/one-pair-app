@@ -23,6 +23,7 @@ export type Sub =
   | 'connection'
   | 'about'
   | 'mood'
+  | 'caffeine'
 
 /** Pages a user can pick as the one OnePair opens on. */
 export const START_TABS: Tab[] = ['home', 'chat', 'moments', 'play']

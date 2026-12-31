@@ -35,6 +35,9 @@ export type Settings = {
   ntfyEnabled: boolean
   keepAlive: boolean // Android: foreground service so messages & calls arrive while in background
   ntfyServer: string
+  // caffeine tracker
+  caffeineGoal: number
+  caffeineMgPerCup: number
   // misc
   haptics: boolean
   sounds: boolean
@@ -71,6 +74,8 @@ export const settings = createStore<Settings>(
     ntfyEnabled: false,
     keepAlive: true,
     ntfyServer: 'https://ntfy.sh',
+    caffeineGoal: 4,
+    caffeineMgPerCup: 95,
     haptics: true,
     sounds: true,
     enterToSend: false,

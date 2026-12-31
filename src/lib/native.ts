@@ -76,10 +76,17 @@ type OnePairNative = {
   listStickerFolder(o: {treeUri: string}): Promise<{files: NativeStickerEntry[]}>
   /** Reads a batch of sticker URIs and returns base64 payloads, SHA-256 hashes, mime types, and animation flags. */
   readStickerBatch(o: {items: Pick<NativeStickerEntry, 'uri' | 'name' | 'mime' | 'pack'>[]}): Promise<{items: NativeStickerData[]}>
+  /** Pushes the latest caffeine snapshot to all Android home-screen widgets (1x1, 2x2, 4x4). */
+  syncCaffeineWidgets(o: {snapshot: string}): Promise<void>
+  /** Drains offline + / - taps made directly on the home-screen widgets. */
+  drainCaffeineDeltas(): Promise<{deltas: {day: string; delta: number}[]}>
+  /** Requests the launcher to pin the 1x1, 2x2, or 4x4 caffeine widget (Android 8+). */
+  pinCaffeineWidget(o: {size: '1x1' | '2x2' | '4x4'}): Promise<{requested: boolean; supported: boolean}>
   addListener(event: 'callAction', fn: (e: {action: 'answer' | 'decline' | 'show'}) => void): Promise<PluginListenerHandle>
   addListener(event: 'openRoute', fn: (e: {route: string}) => void): Promise<PluginListenerHandle>
   addListener(event: 'visibilityChanged', fn: (e: {hidden: boolean}) => void): Promise<PluginListenerHandle>
   addListener(event: 'keepAliveTick', fn: (e: {reason: string}) => void): Promise<PluginListenerHandle>
+  addListener(event: 'caffeineDelta', fn: (e: {day: string; delta: number}) => void): Promise<PluginListenerHandle>
 }
 
 const plugin = registerPlugin<OnePairNative>('OnePairNative')

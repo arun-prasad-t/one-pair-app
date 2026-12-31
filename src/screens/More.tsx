@@ -1,4 +1,4 @@
-import {ChevronRight, Image, Info, Link2, ListChecks, Lock, Mail, MapPin, Palette, Plus, Radio, Settings2} from 'lucide-react'
+import {ChevronRight, Coffee, Image, Info, Link2, ListChecks, Lock, Mail, MapPin, Palette, Plus, Radio, Settings2} from 'lucide-react'
 import {Avatar} from '../components/ui'
 import {identity} from '../lib/identity'
 import {push, type Sub} from '../lib/nav'
@@ -41,6 +41,7 @@ export default function More() {
           <h3>Together</h3>
         </div>
         <div className="card flush">
+          <Row icon={Coffee} title="Caffeine tracker" sub="Daily cups, week & year stats, home widgets" to="caffeine" />
           <Row icon={ListChecks} title="Shared lists" sub="Bucket list, watchlist, ideas, wishlist" to="lists" />
           <Row icon={Mail} title="Letters & love jar" sub="Open-when letters, time capsules" to="notes" />
           <Row icon={Image} title="Shared gallery" sub="Every photo and video you've sent" to="gallery" />

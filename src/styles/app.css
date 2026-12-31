@@ -1,5 +1,11 @@
 @layer reset, tokens, themes, base, layout, components, screens, utilities;
 
+@property --value {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
 /* ============ Reset (scoped to elements, no global * reset) ============ */
 @layer reset {
   html, body, #root {
@@ -3466,6 +3472,548 @@
     .tab.on, .chip.on, .choice.mine, .ttt button.win, .cal-cell.sel, .sticker-tab.on, .mem-carousel-dots button[aria-current="true"] i {
       outline: 2px solid Highlight;
       outline-offset: -2px;
+    }
+  }
+}
+
+@layer screens {
+  /* ============ Coffee SVG & Calendar dot ============ */
+  .coffee-svg {
+    display: block;
+    flex-shrink: 0;
+    color: var(--text);
+  }
+  .dot-coffee {
+    background: #c97b36 !important;
+  }
+  @keyframes coffee-steam-rise {
+    0%, 100% { transform: translateY(0); opacity: 0.55; }
+    50% { transform: translateY(-2.4px); opacity: 0.9; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-reduce-motion]) .coffee-steam {
+      animation: coffee-steam-rise 2.6s ease-in-out infinite;
+    }
+  }
+
+  /* ============ Accessible CSS Progress Ring ============ */
+  .progress-ring-wrapper {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    --size: 168px;
+    --thickness: 12px;
+    --track-color: var(--surface-2);
+    --fill-color: var(--accent);
+    --value: 0;
+    --max: 4;
+    width: var(--size);
+    height: var(--size);
+  }
+  progress.progress-ring {
+    appearance: none;
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    opacity: 1;
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 999px;
+    border: var(--thickness) solid transparent;
+    background-origin: border-box;
+    background-clip: border-area;
+    background-color: transparent;
+    background-image: conic-gradient(
+      var(--fill-color) calc(var(--value) / max(1, var(--max)) * 100%),
+      var(--track-color) 0
+    );
+    transition: --value 0s ease-in-out;
+  }
+  progress.progress-ring::-webkit-progress-bar {
+    display: none;
+    background: none;
+  }
+  progress.progress-ring::-webkit-progress-value {
+    display: none;
+    background: none;
+  }
+  progress.progress-ring::-moz-progress-bar {
+    display: none;
+    background: none;
+  }
+  progress.progress-ring::slider-fill {
+    display: none;
+    background: none;
+  }
+  @supports not (background-clip: border-area) {
+    progress.progress-ring {
+      border: 0;
+      background-clip: border-box;
+      -webkit-mask-image: radial-gradient(
+        circle closest-side,
+        transparent calc(100% - var(--thickness) - 0.5px),
+        #000 calc(100% - var(--thickness) + 0.5px)
+      );
+      mask-image: radial-gradient(
+        circle closest-side,
+        transparent calc(100% - var(--thickness) - 0.5px),
+        #000 calc(100% - var(--thickness) + 0.5px)
+      );
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-reduce-motion]) progress.progress-ring {
+      transition-duration: 0.45s;
+    }
+  }
+  @media (forced-colors: active) {
+    progress.progress-ring {
+      forced-color-adjust: none;
+      --fill-color: CanvasText;
+      --track-color: Canvas;
+    }
+  }
+  .progress-ring-content {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    pointer-events: none;
+    text-align: center;
+  }
+
+  /* ============ Caffeine Tracker ============ */
+  .caf-amber {
+    color: #c97b36;
+  }
+  :root[data-dark] .caf-amber {
+    color: #e3a86d;
+  }
+  .caf-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    padding: 20px 16px;
+    text-align: center;
+  }
+  .caf-hero-count {
+    font-family: var(--font-display);
+    font-size: 32px;
+    line-height: 1;
+  }
+  .caf-hero-controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    width: 100%;
+  }
+  .caf-hero-meta {
+    min-width: 108px;
+  }
+  .caf-mg {
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .caf-big-btn {
+    width: 52px;
+    height: 52px;
+    border-radius: 16px;
+    display: grid;
+    place-items: center;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    transition: transform 0.12s ease, opacity 0.12s ease;
+  }
+  .caf-big-btn.plus {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+  .caf-big-btn:disabled {
+    opacity: 0.38;
+    cursor: default;
+  }
+  .caf-big-btn:not(:disabled):active {
+    transform: scale(0.94);
+  }
+  .caf-hero-foot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+  .caf-log-chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .caf-cal-card .caf-log-chips {
+    justify-content: flex-start;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .caf-log-chip {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .caf-kpis > .card,
+  .caf-widget-grid > .card {
+    margin-top: 0;
+  }
+  .caf-kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .caf-kpi {
+    padding: 12px 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 3px;
+    min-width: 0;
+  }
+  .caf-kpi-val {
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.1;
+  }
+  .caf-bars {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 6px;
+    align-items: end;
+    height: 136px;
+    padding-top: 6px;
+  }
+  .caf-year-bars {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 4px;
+    align-items: end;
+    height: 136px;
+    padding-top: 6px;
+  }
+  .caf-bar-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    height: 100%;
+    min-width: 0;
+    padding: 0 2px;
+    border-radius: 10px;
+  }
+  .caf-bar-col:focus-visible {
+    outline: 2px solid var(--accent-fg);
+    outline-offset: 2px;
+  }
+  .caf-bar-num {
+    font-size: 11px;
+    color: var(--muted);
+    min-height: 14px;
+    line-height: 14px;
+  }
+  .caf-bar-col.compact .caf-bar-num {
+    font-size: 9.5px;
+  }
+  .caf-bar-track {
+    width: 100%;
+    max-width: 28px;
+    flex: 1;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    background: var(--surface-2);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .caf-bar-fill {
+    width: 100%;
+    background: color-mix(in oklab, var(--muted) 26%, transparent);
+    border-radius: 8px 8px 0 0;
+    transition: height 0.25s ease;
+  }
+  .caf-bar-fill.filled {
+    background: var(--accent);
+  }
+  .caf-bar-fill.today {
+    background: linear-gradient(180deg, #e3a86d 0%, var(--accent) 100%);
+  }
+  .caf-bar-lbl {
+    font-size: 11px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .caf-bar-col.today .caf-bar-lbl {
+    color: #c97b36;
+    font-weight: 700;
+  }
+  :root[data-dark] .caf-bar-col.today .caf-bar-lbl {
+    color: #e3a86d;
+  }
+  .caf-heatmap {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .caf-heat-cell {
+    aspect-ratio: 1;
+    min-height: 36px;
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    font-size: 11.5px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .caf-heat-cell.out {
+    opacity: 0.35;
+  }
+  .caf-heat-cell.today {
+    outline: 2px solid #c97b36;
+    outline-offset: -1px;
+  }
+  .caf-heat-cell.lvl-1 {
+    background: color-mix(in oklab, var(--accent) 22%, var(--surface));
+  }
+  .caf-heat-cell.lvl-2 {
+    background: color-mix(in oklab, var(--accent) 44%, var(--surface));
+    color: #fff;
+  }
+  .caf-heat-cell.lvl-3 {
+    background: color-mix(in oklab, var(--accent) 70%, var(--surface));
+    color: #fff;
+  }
+  .caf-heat-cell.lvl-4 {
+    background: #c97b36;
+    border-color: #c97b36;
+    color: #fff;
+  }
+  .caf-heat-cnt {
+    font-style: normal;
+    font-size: 9.5px;
+    font-weight: 700;
+    opacity: 0.9;
+  }
+  .caf-hist-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .caf-hist-row:last-child {
+    border-bottom: 0;
+  }
+  .caf-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .caf-step-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .caf-step-btn.plus {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+  .caf-step-btn:disabled {
+    opacity: 0.38;
+    cursor: default;
+  }
+  .caf-step-val {
+    min-width: 18px;
+    text-align: center;
+    font-weight: 700;
+    font-size: 14px;
+  }
+  .caf-home-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+  .caf-home-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+  }
+  .caf-widget-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .caf-wcard {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: center;
+    text-align: center;
+    min-width: 0;
+  }
+  .caf-wcard-wide {
+    grid-column: 1 / -1;
+    align-items: stretch;
+  }
+  .caf-wprev {
+    width: 100%;
+    --surface: #171222;
+    --surface-2: #261e35;
+    --text: #f4effa;
+    background: #171222;
+    color: #f4effa;
+    border: 1px solid #35284a;
+    border-radius: 18px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .caf-wprev .coffee-svg {
+    color: #f4effa;
+  }
+  .caf-wprev.w1x1 {
+    min-height: 112px;
+    max-width: 120px;
+  }
+  .caf-wprev.w2x2 {
+    min-height: 112px;
+    align-items: flex-start;
+  }
+  .caf-wprev.w4x4 {
+    gap: 10px;
+    padding: 12px;
+  }
+  .caf-wbar {
+    width: 100%;
+    height: 6px;
+    border-radius: 6px;
+    background: #261e35;
+    overflow: hidden;
+  }
+  .caf-wbar i {
+    display: block;
+    height: 100%;
+    border-radius: 6px;
+    background: linear-gradient(90deg, #6b3fa0, #d9a066);
+  }
+  .caf-wstrip {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+    width: 100%;
+  }
+  .caf-wstrip span {
+    height: 24px;
+    border-radius: 6px;
+    background: #261e35;
+    color: #9c8db3;
+    display: grid;
+    place-items: center;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .caf-wstrip span.on {
+    background: #8c62c4;
+    color: #fff;
+  }
+  .caf-wstrip span.today {
+    background: #d9a066;
+    color: #171222;
+  }
+  .caf-wbtns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+    width: 100%;
+  }
+  .caf-wbtns span {
+    height: 24px;
+    border-radius: 8px;
+    background: #261e35;
+    border: 1px solid #3d3054;
+    color: #e2d7f5;
+    display: grid;
+    place-items: center;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .caf-wbtns.wide span {
+    height: 30px;
+    font-size: 11.5px;
+  }
+  .caf-wbtns span.plus {
+    background: #6b3fa0;
+    border-color: #8c62c4;
+    color: #fff;
+  }
+  .caf-wmeta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .caf-wmeta strong {
+    font-size: 13.5px;
+  }
+  @media (max-width: 360px) {
+    .caf-kpis {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .caf-widget-grid {
+      grid-template-columns: 1fr;
+    }
+    .caf-wprev.w1x1 {
+      max-width: none;
+    }
+    .caf-heat-cell {
+      min-height: 30px;
+      font-size: 10.5px;
+    }
+  }
+  @media (forced-colors: active) {
+    .caf-big-btn, .caf-step-btn, .caf-heat-cell, .caf-wprev {
+      border: 1px solid CanvasText;
     }
   }
 }

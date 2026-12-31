@@ -13,6 +13,7 @@ import {
   Lock,
   MapPin,
   MessageSquareQuote,
+  Minus,
   Phone,
   Plus,
   Settings2,
@@ -20,8 +21,10 @@ import {
   Video,
   X
 } from 'lucide-react'
+import {CoffeeCupSvg} from '../components/CoffeeSvg'
 import {burst} from '../components/Fx'
 import {Avatar, flashEl, MediaImg, Sheet, useFocusTarget} from '../components/ui'
+import {adjustCaffeineAllSpaces, caffeineStats} from '../lib/caffeine'
 import {dailyImageUrl, dailyQuestions, MOODS, STATUSES, TOUCHES, touchesFor} from '../lib/content'
 import {daysTogether, inDaysLabel, upcoming} from '../lib/days'
 import {identity, type Mode} from '../lib/identity'
@@ -33,7 +36,7 @@ import {haptic, onAppVisibility} from '../lib/platform'
 import {nativeBridge} from '../lib/native'
 import {settings} from '../lib/settings'
 import type {Space} from '../lib/space'
-import {getSpace, useActiveSpace, useSpaceIds, useSpaceVersion} from '../lib/spaces'
+import {allSpaces, getSpace, useActiveSpace, useSpaceIds, useSpaceVersion} from '../lib/spaces'
 import {cx, fmtAgo, haversineKm, pickForDay, todayKey} from '../lib/util'
 
 const TOUCH_SHORT: Record<string, string> = {
@@ -219,6 +222,8 @@ export default function Home() {
   const me = identity.use(i => i.profile)
   const [moodOpen, setMoodOpen] = useState(false)
   settings.use(s => s.nudgeLevel)
+  const cafGoal = settings.use(s => s.caffeineGoal)
+  const cafMgPerCup = settings.use(s => s.caffeineMgPerCup)
 
   const data = useMemo(() => {
     if (!space) return null
@@ -228,6 +233,8 @@ export default function Home() {
     const peerLoc = space.locations.get(space.peer)
     const distance = myLoc?.sharing && peerLoc?.sharing ? haversineKm(myLoc, peerLoc) : null
     const today = todayKey()
+    const caf = caffeineStats(space, space.me, cafMgPerCup)
+    const peerCoffeeToday = space.getCaffeine(today, space.peer)?.count ?? 0
     return {
       mode,
       since,
@@ -238,6 +245,8 @@ export default function Home() {
       myMood: space.moods.get(space.me),
       peerMood: space.moods.get(space.peer),
       peerStatus: space.meta.get(`status:${space.peer}`) as string | undefined,
+      caf,
+      peerCoffeeToday,
       lastSeen: space.lastSeen.get(space.peer),
       distance,
       daily: space.daily.get(today),
@@ -245,7 +254,7 @@ export default function Home() {
       myPhoto: space.photos.get(`${today}|${space.me}`),
       peerPhoto: space.photos.get(`${today}|${space.peer}`)
     }
-  }, [space, v])
+  }, [space, v, cafMgPerCup])
 
   useFocusTarget(f => (f === 'touch' || f === 'mood') && flashEl(document.querySelector(`[data-focus="${f}"]`)))
 
@@ -418,6 +427,64 @@ export default function Home() {
             </div>
             {data.peerMood?.note && <div className="tiny muted ellipsis" style={{fontStyle: 'italic'}}>“{data.peerMood.note}”</div>}
             {data.peerMood && <div className="tiny muted">{fmtAgo(data.peerMood.ts)}</div>}
+          </div>
+        </div>
+      </section>
+
+      {/* Caffeine quick tracker */}
+      <section className="section">
+        <div className="section-title">
+          <h3>Caffeine</h3>
+          <button type="button" className="small accent-text" style={{fontWeight: 600}} onClick={() => push('caffeine')}>
+            Stats &amp; widgets
+          </button>
+        </div>
+        <div className="card caf-home-card">
+          <button type="button" className="caf-home-main" onClick={() => push('caffeine')}>
+            <CoffeeCupSvg
+              size={36}
+              fillRatio={Math.min(1, data.caf.todayCount / Math.max(1, cafGoal))}
+              steaming={data.caf.todayCount > 0}
+            />
+            <div className="grow" style={{minWidth: 0}}>
+              <div className="row" style={{alignItems: 'baseline', gap: 6}}>
+                <strong className="tabular" style={{fontFamily: 'var(--font-display)', fontSize: 19}}>
+                  {data.caf.todayCount}
+                </strong>
+                <span className="small muted">
+                  / {cafGoal} {cafGoal === 1 ? 'cup' : 'cups'} today
+                </span>
+              </div>
+              <div className="tiny muted ellipsis tabular">
+                ~{data.caf.todayMg} mg · {data.caf.weekTotal} wk
+                {data.peerCoffeeToday > 0 ? ` · ${peer.name}: ${data.peerCoffeeToday}` : ''}
+              </div>
+            </div>
+          </button>
+          <div className="caf-stepper" role="group" aria-label="Adjust today's coffee count">
+            <button
+              type="button"
+              className="caf-step-btn"
+              aria-label="Remove coffee"
+              disabled={data.caf.todayCount <= 0}
+              onClick={() => {
+                haptic()
+                adjustCaffeineAllSpaces(allSpaces(), data.caf.todayKey, -1, cafMgPerCup)
+              }}
+            >
+              <Minus size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="caf-step-btn plus"
+              aria-label="Add coffee"
+              onClick={() => {
+                haptic()
+                adjustCaffeineAllSpaces(allSpaces(), data.caf.todayKey, 1, cafMgPerCup)
+              }}
+            >
+              <Plus size={16} aria-hidden="true" />
+            </button>
           </div>
         </div>
       </section>

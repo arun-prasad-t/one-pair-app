@@ -88,4 +88,12 @@ export type CustomSticker = {
   ts: number
 }
 
+export type CaffeineEntry = {
+  count: number
+  mg?: number
+  logs?: number[] // timestamps (ms) of cups added that day
+  by: string
+  ts: number
+}
+
 export type {Profile, Mode}

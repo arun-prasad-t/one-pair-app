@@ -7,7 +7,9 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -1162,5 +1164,81 @@ public class OnePairNativePlugin extends Plugin {
             r.put("items", out);
             call.resolve(r);
         }).start();
+    }
+
+    static void emitCaffeineDelta(String day, int delta) {
+        OnePairNativePlugin inst = instance;
+        if (inst == null || !webAlive) return;
+        mainHandler.post(() -> {
+            OnePairNativePlugin cur = instance;
+            if (cur == null || !webAlive) return;
+            JSObject data = new JSObject();
+            data.put("day", day);
+            data.put("delta", delta);
+            cur.notifyListeners("caffeineDelta", data, false);
+        });
+    }
+
+    @PluginMethod
+    public void syncCaffeineWidgets(PluginCall call) {
+        String raw = call.getString("snapshot", null);
+        if (raw == null || raw.isEmpty()) {
+            call.reject("Missing snapshot");
+            return;
+        }
+        try {
+            JSONObject snap = new JSONObject(raw);
+            CaffeineWidgetStore.syncFromWeb(getContext(), snap);
+            CaffeineWidgetBase.refreshAll(getContext());
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Invalid caffeine snapshot: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void drainCaffeineDeltas(PluginCall call) {
+        JSONArray arr = CaffeineWidgetStore.drainPendingDeltas(getContext());
+        JSArray out = new JSArray();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject obj = arr.optJSONObject(i);
+            if (obj == null) continue;
+            JSObject item = new JSObject();
+            item.put("day", obj.optString("day", ""));
+            item.put("delta", obj.optInt("delta", 0));
+            out.put(item);
+        }
+        JSObject r = new JSObject();
+        r.put("deltas", out);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void pinCaffeineWidget(PluginCall call) {
+        JSObject r = new JSObject();
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            r.put("supported", false);
+            r.put("requested", false);
+            call.resolve(r);
+            return;
+        }
+        Context ctx = getContext();
+        AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
+        if (mgr == null || !mgr.isRequestPinAppWidgetSupported()) {
+            r.put("supported", false);
+            r.put("requested", false);
+            call.resolve(r);
+            return;
+        }
+        String size = call.getString("size", "2x2");
+        Class<?> cls = "1x1".equals(size)
+            ? CaffeineWidget1x1.class
+            : "4x4".equals(size)
+                ? CaffeineWidget4x4.class
+                : CaffeineWidget2x2.class;
+        boolean ok = mgr.requestPinAppWidget(new ComponentName(ctx, cls), null, null);
+        r.put("supported", true);
+        r.put("requested", ok);
+        call.resolve(r);
     }
 }

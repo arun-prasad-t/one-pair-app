@@ -25,6 +25,7 @@ export type DaySummary = {
   notes: Note[]
   listsDone: ListItem[]
   listsAdded: ListItem[]
+  caffeine?: {mine: number; theirs: number; myLogs?: number[]}
 }
 
 export type MonthEvent = {
@@ -132,6 +133,20 @@ export const indexCalendar = (space: Space): Map<string, DaySummary> => {
       getOrCreate(map, todayKey(new Date(item.doneTs))).listsDone.push(item)
     }
     getOrCreate(map, todayKey(new Date(item.ts))).listsAdded.push(item)
+  }
+
+  // Daily caffeine tracker logs
+  for (const [k, entry] of space.caffeine.entries()) {
+    const [day, dev] = k.split('|')
+    if (!day || !entry || (entry.count ?? 0) <= 0) continue
+    const s = getOrCreate(map, day)
+    if (!s.caffeine) s.caffeine = {mine: 0, theirs: 0}
+    if (dev === space.me) {
+      s.caffeine.mine = entry.count
+      s.caffeine.myLogs = entry.logs
+    } else {
+      s.caffeine.theirs = entry.count
+    }
   }
 
   // Sort memories nicely inside each day
@@ -242,7 +257,8 @@ export const hasActivity = (s?: DaySummary): boolean => {
     s.moods.length ||
     (s.messages && (s.messages.count || s.messages.calls.length || s.messages.touches.length)) ||
     s.notes.length ||
-    s.listsDone.length
+    s.listsDone.length ||
+    (s.caffeine && (s.caffeine.mine > 0 || s.caffeine.theirs > 0))
   )
 }
 
@@ -253,6 +269,7 @@ export const monthStats = (index: Map<string, DaySummary>, year: number, month: 
   let photos = 0
   let questions = 0
   let messages = 0
+  let coffees = 0
   for (const [k, s] of index.entries()) {
     if (!k.startsWith(prefix)) continue
     if (hasActivity(s)) activeDays++
@@ -264,8 +281,9 @@ export const monthStats = (index: Map<string, DaySummary>, year: number, month: 
       s.days.reduce((sum, d) => sum + dayMediaIds(d).length, 0)
     if (s.daily) questions++
     messages += s.messages?.count ?? 0
+    coffees += s.caffeine?.mine ?? 0
   }
-  return {activeDays, memories, photos, questions, messages}
+  return {activeDays, memories, photos, questions, messages, coffees}
 }
 
 export const dayNumberTogether = (since: string | undefined, dayKey: string): number | null => {
