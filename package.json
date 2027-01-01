@@ -1,7 +1,7 @@
 {
   "name": "onepair",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "OnePair – a private, serverless, peer-to-peer app for best friends and couples.",
   "type": "module",
   "scripts": {

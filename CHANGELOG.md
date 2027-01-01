@@ -6,6 +6,8 @@ Each `## [x.y.z]` section becomes the GitHub Release notes for tag `vx.y.z`.
 
 ## [Unreleased]
 
+## [1.4.1] - 2027-01-01
+
 **Both phones need this version** for offline delivery and the new delivery ticks.
 
 ### Added
