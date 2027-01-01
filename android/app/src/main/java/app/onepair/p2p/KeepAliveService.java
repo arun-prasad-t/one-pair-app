@@ -14,6 +14,7 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.os.Build;
 import android.os.IBinder;
+import android.util.Base64;
 
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
@@ -21,6 +22,7 @@ import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -33,6 +35,10 @@ import java.util.LinkedHashSet;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Foreground service that keeps OnePair alive in the background so messages & calls arrive:
@@ -267,8 +273,8 @@ public class KeepAliveService extends Service {
                     }
                 } else {
                     if (ntfyActive) {
-                        statusTitle = "OnePair wake-up listener active";
-                        statusText = "Waiting for wake-up pings — tap to sync";
+                        statusTitle = "OnePair is listening";
+                        statusText = "You'll still be notified. Open the app to sync";
                         if (!ringingActive) {
                             try {
                                 NotificationManagerCompat.from(KeepAliveService.this).notify(ID, buildIdle(KeepAliveService.this, false));
@@ -308,8 +314,8 @@ public class KeepAliveService extends Service {
 
         if (stickyDeadRestart) {
             if (hasNtfyConfig()) {
-                statusTitle = "OnePair wake-up listener active";
-                statusText = "Waiting for wake-up pings — tap to sync";
+                statusTitle = "OnePair is listening";
+                statusText = "You'll still be notified. Open the app to sync";
             } else {
                 // Start foreground briefly so Android doesn't throw, inform the user honestly, then stop.
                 try {
@@ -360,6 +366,9 @@ public class KeepAliveService extends Service {
     // ---------- Built-in native ntfy SSE subscriber ----------
 
     private void kickNtfyStream() {
+        // Also cuts short a back-off sleep, which could last a minute after the network came back.
+        Thread t = ntfyThread;
+        if (t != null) t.interrupt();
         HttpURLConnection conn = activeNtfyConn;
         if (conn != null) {
             new Thread(() -> {
@@ -434,7 +443,7 @@ public class KeepAliveService extends Service {
         while (!ntfyStop && epoch == ntfyEpoch) {
             HttpURLConnection conn = null;
             try {
-                URL url = new URL(server + "/" + topics + "/sse?since=1m");
+                URL url = new URL(server + "/" + topics + "/sse?since=" + sinceParam());
                 conn = (HttpURLConnection) url.openConnection();
                 activeNtfyConn = conn;
                 conn.setRequestMethod("GET");
@@ -477,15 +486,82 @@ public class KeepAliveService extends Service {
         }
     }
 
+    /** Resume where we left off, so pings sent while this phone had no network are still delivered. */
+    private String sinceParam() {
+        long last = prefs().getLong(OnePairNativePlugin.KEY_NTFY_SINCE, 0L);
+        long oldest = System.currentTimeMillis() / 1000L - 11 * 3600L; // ntfy keeps messages for 12 hours
+        return last <= 0L ? "1m" : String.valueOf(Math.max(last, oldest));
+    }
+
+    private byte[] keyFor(String topic) {
+        try {
+            String k = new JSONObject(prefs().getString(OnePairNativePlugin.KEY_NTFY_KEYS, "{}")).optString(topic, "");
+            return k.isEmpty() ? null : Base64.decode(k, Base64.DEFAULT);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Opens a ping sealed by the partner's phone (see sealPings in notify.ts), or returns null. */
+    private JSONObject openPing(String topic, String message) {
+        if (!message.startsWith("1.")) return null;
+        byte[] key = keyFor(topic);
+        if (key == null) return null;
+        try {
+            byte[] buf = Base64.decode(message.substring(2), Base64.DEFAULT);
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, buf, 0, 12));
+            return new JSONObject(new String(c.doFinal(buf, 12, buf.length - 12), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void showPing(JSONObject ping) {
+        String pairId = ping.optString("p", "");
+        String sender = ping.optString("s", "Your pair");
+        boolean activity = prefs().getBoolean(OnePairNativePlugin.KEY_ACTIVITY_ALERTS, true);
+        JSONArray items = ping.optJSONArray("i");
+        for (int i = 0; items != null && i < items.length(); i++) {
+            JSONObject it = items.optJSONObject(i);
+            if (it == null) continue;
+            boolean event = it.optBoolean("e", false);
+            if (event && !activity) continue;
+            String key = it.optString("k", "");
+            String route = it.has("r") ? it.optString("r") : null;
+            OnePairNativePlugin.postAlert(this, it.optString("t", sender), it.optString("b", ""), route, pairId, sender,
+                event ? "event" : "message", it.optLong("ts", System.currentTimeMillis()), 0, false, key, event ? slotOf(key) : null);
+        }
+    }
+
+    /** Mirrors slotOf in notify.ts: repeated updates of these kinds replace the previous one. */
+    private static String slotOf(String key) {
+        int c = key.indexOf(':');
+        String kind = c > 0 ? key.substring(0, c) : "";
+        switch (kind) {
+            case "coffee": case "mood": case "loc": case "ttt": case "wyr":
+            case "tot": case "tod": case "react": case "daily": case "photo":
+                return kind;
+            default:
+                return null;
+        }
+    }
+
     private void handleNtfyEvent(String jsonStr) {
         try {
             JSONObject obj = new JSONObject(jsonStr);
+            long at = obj.optLong("time", 0L);
+            if (at > prefs().getLong(OnePairNativePlugin.KEY_NTFY_SINCE, 0L)) {
+                prefs().edit().putLong(OnePairNativePlugin.KEY_NTFY_SINCE, at).apply();
+            }
             if (!"message".equals(obj.optString("event", ""))) return;
             String id = obj.optString("id", "");
             if (!rememberNtfyId(id)) return;
 
             String title = obj.optString("title", "OnePair");
             String body = obj.optString("message", "Open OnePair to sync");
+            final JSONObject ping = openPing(obj.optString("topic", ""), body);
+            if (ping == null && body.startsWith("1.")) return; // not for us, or damaged
             int priority = obj.optInt("priority", 3);
             if (priority >= 4) OnePairNativePlugin.wakePulse(this, "ntfy", 8000L);
             else OnePairNativePlugin.wakePulse(this, "ntfy", 5000L);
@@ -496,17 +572,23 @@ public class KeepAliveService extends Service {
                     return;
                 }
                 final long before = OnePairNativePlugin.getLastRealNotifyAt();
+                OnePairNativePlugin.wakePulse(this, "ntfy-sync", 9000L);
                 OnePairNativePlugin.emitKeepAliveTick("ntfy");
+                // Give the app a moment to fetch the real thing; whatever it announces is skipped here by key.
                 new Thread(() -> {
                     try {
-                        Thread.sleep(3500L);
+                        Thread.sleep(6000L);
                     } catch (InterruptedException ignored) {
                         return;
                     }
-                    if (OnePairNativePlugin.getLastRealNotifyAt() == before) {
+                    if (!OnePairNativePlugin.isHiddenNow(this)) return;
+                    if (ping != null) showPing(ping);
+                    else if (OnePairNativePlugin.getLastRealNotifyAt() == before) {
                         OnePairNativePlugin.postAlert(this, title, body, null, null, title, "event", System.currentTimeMillis(), 0, false);
                     }
                 }, "onepair-ntfy-fallback").start();
+            } else if (ping != null) {
+                showPing(ping);
             } else {
                 OnePairNativePlugin.postAlert(this, title, body, null, null, title, "event", System.currentTimeMillis(), 0, false);
             }
@@ -514,9 +596,19 @@ public class KeepAliveService extends Service {
         }
     }
 
-    /** Swiped away from recents: the web layer is gone, so tell the user they're no longer reachable. */
+    /**
+     * Swiped away from recents: the web layer is gone. With wake-up pings on we keep listening, so messages still
+     * notify and sync when the app is opened. Otherwise tell the user they're no longer reachable.
+     */
     @Override
     public void onTaskRemoved(Intent rootIntent) {
+        if (hasNtfyConfig()) {
+            lastAudio = false;
+            lastVideo = false;
+            updateStatus(this, "OnePair is listening", "You'll still be notified. Open the app to sync");
+            super.onTaskRemoved(rootIntent);
+            return;
+        }
         postPausedNotice(this, "OnePair was closed", "Tap to stay reachable for messages and calls");
         stopSelf();
         super.onTaskRemoved(rootIntent);

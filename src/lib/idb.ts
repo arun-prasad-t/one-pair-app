@@ -27,7 +27,8 @@ export const idbPut = (store: StoreName, key: string, val: unknown) => tx(store,
 export const idbDel = (store: StoreName, key: string) => tx(store, 'readwrite', s => s.delete(key))
 export const idbKeys = (store: StoreName) => tx<IDBValidKey[]>(store, 'readonly', s => s.getAllKeys()) as Promise<string[]>
 
-export type MediaRecord = {blob: Blob; mime: string; name?: string}
+/** `preview` marks a reduced copy that arrived through the relay; the original replaces it once phones connect. */
+export type MediaRecord = {blob: Blob; mime: string; name?: string; preview?: boolean}
 
 const urlCache = new Map<string, string>()
 
@@ -41,17 +42,22 @@ export const onMediaStored = (f: (id: string) => void) => {
   }
 }
 
-export const putMedia = async (id: string, blob: Blob, name?: string) => {
+export const putMedia = async (id: string, blob: Blob, name?: string, preview = false) => {
+  await idbPut('media', id, {blob, mime: blob.type, name, ...(preview && {preview})} satisfies MediaRecord)
   const prev = urlCache.get(id)
   if (prev) {
-    URL.revokeObjectURL(prev)
     urlCache.delete(id)
+    // Let images on screen switch to the new copy before the old one goes away.
+    setTimeout(() => URL.revokeObjectURL(prev), 10_000)
   }
-  await idbPut('media', id, {blob, mime: blob.type, name} satisfies MediaRecord)
   stored.forEach(f => f(id))
 }
 
-export const hasMedia = async (id: string) => (await idbGet<MediaRecord>('media', id)) !== undefined
+/** True only for the original file; a relayed preview still needs the real thing. */
+export const hasMedia = async (id: string) => {
+  const rec = await idbGet<MediaRecord>('media', id)
+  return rec !== undefined && !rec.preview
+}
 
 export const getMediaUrl = async (id: string) => {
   const hit = urlCache.get(id)

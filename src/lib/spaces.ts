@@ -2,7 +2,7 @@ import {useSyncExternalStore} from 'react'
 import {getRelaySockets, resumeRelayReconnection} from 'trystero'
 import {identity, type PairRecord} from './identity'
 import {settings} from './settings'
-import {Space, type HealthReason} from './space'
+import {PROTOCOL, relayPool, Space, type HealthReason} from './space'
 import {createStore} from './store'
 
 const spaces = new Map<string, Space>()
@@ -25,8 +25,9 @@ const ensure = (p: PairRecord) => {
       // Keep our profile in the shared doc up to date.
       const prof = identity.get().profile
       const cur = space.profiles.get(space.me)
-      if (!cur || cur.name !== prof.name || cur.emoji !== prof.emoji || cur.avatar !== prof.avatar) space.publishProfile(prof)
+      if (!cur || cur.v !== PROTOCOL || cur.name !== prof.name || cur.emoji !== prof.emoji || cur.avatar !== prof.avatar) space.publishProfile(prof)
       space.connect()
+      space.syncMailbox()
     })
     hooks.forEach(f => f(space))
   }
@@ -62,6 +63,15 @@ identity.subscribe(() => {
   })
 })
 
+let mailboxOn = settings.get().mailbox
+settings.subscribe(() => {
+  const on = settings.get().mailbox
+  if (on === mailboxOn) return
+  mailboxOn = on
+  spaces.forEach(s => s.syncMailbox())
+  if (!on) relayPool.stop()
+})
+
 export const allSpaces = () => [...spaces.values()]
 export const getSpace = (id: string) => spaces.get(id) ?? null
 
@@ -87,6 +97,7 @@ export const reconnectAll = () => spaces.forEach(s => s.reconnect())
 export const checkAllSpacesHealth = (reason: HealthReason = 'tick') => {
   const list = allSpaces()
   if (!list.length) return
+  if (reason !== 'tick') relayPool.kick(reason === 'network')
   if (reason === 'network' && list.every(s => !s.online)) {
     try {
       resumeRelayReconnection()

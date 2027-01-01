@@ -326,11 +326,11 @@ export default function Home() {
           </div>
           <div className="row wrap" style={{justifyContent: 'center', gap: 7}}>
             <span className="hero-pill">
-              <i className={cx('status-dot', space.online && 'on', space.conn === 'searching' && 'searching')} aria-hidden="true" />
-              {space.online ? (pp.visible === false ? 'Online · away' : 'Online') : data.lastSeen ? `Seen ${fmtAgo(data.lastSeen)}` : space.conn === 'searching' ? 'Connecting…' : 'Offline'}
+              <i className={cx('status-dot', space.reachable && 'on', space.conn === 'searching' && 'searching')} aria-hidden="true" />
+              {space.reachable ? (pp.visible === false ? 'Online · away' : 'Online') : data.lastSeen ? `Seen ${fmtAgo(data.lastSeen)}` : space.conn === 'searching' ? 'Connecting…' : 'Offline'}
             </span>
             {data.peerStatus && <span className="hero-pill">{data.peerStatus}</span>}
-            {space.online && pp.battery !== undefined && (
+            {space.reachable && pp.battery !== undefined && (
               <span className="hero-pill tabular">
                 {pp.charging ? <BatteryCharging size={13} aria-hidden="true" /> : <BatteryMedium size={13} aria-hidden="true" />}
                 {pp.battery}%

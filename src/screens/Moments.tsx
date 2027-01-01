@@ -28,7 +28,7 @@ import {
 } from 'lucide-react'
 import {CoffeeCupSvg} from '../components/CoffeeSvg'
 import {EmojiPicker, Empty, flashEl, MediaImg, Seg, Sheet, Switch, useFocusTarget, Viewer, type ViewerItem} from '../components/ui'
-import {adjustCaffeineAllSpaces, caffeineStats} from '../lib/caffeine'
+import {adjustCaffeineAllSpaces, caffeineStats, coffeeMemories, type CoffeeMemory} from '../lib/caffeine'
 import {
   dayNumberTogether,
   hasActivity,
@@ -60,6 +60,7 @@ const KINDS: [DayKind, string, string][] = [
 const DAY_EMOJI = ['⏳', '🎂', '💞', '📸', '⭐', '✈️', '🎉', '🎄', '🏖️', '🎓', '💍', '🏠', '🎁', '🍰', '🎬', '🎵', '🌹', '🐾', '⚽', '🎮', '🍕', '☕', '🌙', '💜']
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
 const MAX_MEMORY_PHOTOS = 20
+const COFFEE_PREVIEW = 5
 
 /**
  * Accessible horizontal memory photo carousel (Modern Web Guidance):
@@ -198,6 +199,45 @@ const MemoryPhotos = ({ids, title, onOpen}: {ids: string[]; title: string; onOpe
     </section>
   )
 }
+
+const cups = (n: number) => `${n} ${n === 1 ? 'cup' : 'cups'}`
+
+/** Both people's cups and times for one day, side by side. */
+const CoffeePair = ({
+  myName,
+  theirName,
+  mine,
+  theirs,
+  myLogs = [],
+  theirLogs = []
+}: {
+  myName: string
+  theirName: string
+  mine: number
+  theirs: number
+  myLogs?: number[]
+  theirLogs?: number[]
+}) => (
+  <dl className="coffee-pair">
+    {([[myName, mine, myLogs], [theirName, theirs, theirLogs]] as const).map(([name, n, logs], i) => (
+      <div key={i}>
+        <dt className="ellipsis">{name}</dt>
+        <dd className="tabular">
+          {cups(n)}
+          {n > 0 && logs.length > 0 && <span className="muted"> · {logs.slice(-4).map(fmtTime).join(', ')}</span>}
+        </dd>
+      </div>
+    ))}
+  </dl>
+)
+
+const CoffeeMemoryCard = ({c, peerName, onOpen}: {c: CoffeeMemory; peerName: string; onOpen: () => void}) => (
+  <button type="button" className="card tap tl-item tl-coffee" onClick={onOpen}>
+    <span className="tiny muted">{parseDateKey(c.key).toLocaleDateString([], {dateStyle: 'medium'})}</span>
+    <h3 style={{marginTop: 2}}>{c.together ? '☕ Coffee at the same time' : '☕ You both had coffee'}</h3>
+    <CoffeePair myName="You" theirName={peerName} mine={c.mine} theirs={c.theirs} myLogs={c.myLogs} theirLogs={c.theirLogs} />
+  </button>
+)
 
 type EditorState = {day: SpecialDay | null; initialDate?: string; initialKind?: DayKind} | null
 
@@ -380,6 +420,7 @@ export default function Moments() {
   const [monthPickerOpen, setMonthPickerOpen] = useState(false)
   const [editing, setEditing] = useState<EditorState>(null)
   const [sinceOpen, setSinceOpen] = useState(false)
+  const [allCoffees, setAllCoffees] = useState(false)
   const [preview, setPreview] = useState<{items: ViewerItem[]; index: number} | null>(null)
 
   const data = useMemo(() => {
@@ -404,6 +445,7 @@ export default function Moments() {
       stats,
       latest,
       cafStats,
+      coffees: coffeeMemories(cafStats),
       cafGoal: cafCfg.caffeineGoal,
       cafMgPerCup: cafCfg.caffeineMgPerCup
     }
@@ -477,7 +519,8 @@ export default function Moments() {
     if (s?.daily) parts.push('question')
     if (s?.messages?.count) parts.push(`${s.messages.count} message${s.messages.count > 1 ? 's' : ''}`)
     if (s?.notes.length) parts.push(`${s.notes.length} letter${s.notes.length > 1 ? 's' : ''}`)
-    if (s?.caffeine?.mine) parts.push(`${s.caffeine.mine} coffee${s.caffeine.mine > 1 ? 's' : ''}`)
+    const cups = (s?.caffeine?.mine ?? 0) + (s?.caffeine?.theirs ?? 0)
+    if (cups) parts.push(`${cups} coffee${cups > 1 ? 's' : ''}`)
     const label = parseDateKey(key).toLocaleDateString([], {weekday: 'short', month: 'long', day: 'numeric', year: 'numeric'})
     return parts.length ? `${label} — ${parts.join(', ')}` : label
   }
@@ -935,11 +978,6 @@ export default function Moments() {
                             {selSummary.caffeine.mine === 1 ? 'cup' : 'cups'} · ~{selSummary.caffeine.mine * data.cafMgPerCup} mg
                           </span>
                         </div>
-                        {selSummary.caffeine.theirs > 0 && (
-                          <div className="tiny muted" style={{marginTop: 2}}>
-                            {peer.name}: {selSummary.caffeine.theirs} {selSummary.caffeine.theirs === 1 ? 'cup' : 'cups'}
-                          </div>
-                        )}
                       </div>
                       <div className="caf-stepper" role="group" aria-label={`Adjust coffee count for ${selDateLabel}`}>
                         <button
@@ -961,15 +999,14 @@ export default function Moments() {
                         </button>
                       </div>
                     </div>
-                    {selSummary.caffeine.myLogs && selSummary.caffeine.myLogs.length > 0 && (
-                      <div className="caf-log-chips">
-                        {selSummary.caffeine.myLogs.slice(-8).map((ts, idx) => (
-                          <span key={`${ts}-${idx}`} className="caf-log-chip tabular">
-                            {fmtTime(ts)}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                    <CoffeePair
+                      myName="You"
+                      theirName={peer.name}
+                      mine={selSummary.caffeine.mine}
+                      theirs={selSummary.caffeine.theirs}
+                      myLogs={selSummary.caffeine.myLogs}
+                      theirLogs={selSummary.caffeine.theirLogs}
+                    />
                   </div>
                 )}
               </div>
@@ -1092,15 +1129,22 @@ export default function Moments() {
                 + Add
               </button>
             </div>
-            {data.memories.length === 0 ? (
+            {data.memories.length === 0 && data.coffees.length === 0 ? (
               <div className="card">
                 <Empty icon={<Camera size={22} />} title="Your timeline is empty">
-                  Save first dates, trips, and inside jokes with photos. They resurface “on this day”.
+                  Save first dates, trips, and inside jokes with photos. They resurface “on this day”. Days you both log a coffee appear here too.
                 </Empty>
               </div>
             ) : (
               <div className="timeline">
-                {data.memories.map(m => (
+                {[
+                  ...data.memories.map(m => ({date: m.date, m, c: null})),
+                  ...(allCoffees ? data.coffees : data.coffees.slice(0, COFFEE_PREVIEW)).map(c => ({date: c.key, m: null, c}))
+                ]
+                  .sort((a, b) => b.date.localeCompare(a.date))
+                  .map(({m, c}) => c ? (
+                  <CoffeeMemoryCard key={`coffee-${c.key}`} c={c} peerName={peer.name} onOpen={() => jumpToDate(c.key)} />
+                ) : (
                   <div key={m.id} className="card tl-item">
                     <div className="row between" style={{marginBottom: 2}}>
                       <span className="tiny muted">{parseDateKey(m.date).toLocaleDateString([], {dateStyle: 'medium'})}</span>
@@ -1125,6 +1169,11 @@ export default function Moments() {
                     })()}
                   </div>
                 ))}
+                {data.coffees.length > COFFEE_PREVIEW && (
+                  <button type="button" className="btn ghost sm block" onClick={() => setAllCoffees(v => !v)}>
+                    {allCoffees ? 'Show fewer coffee days' : `Show all ${data.coffees.length} coffee days`}
+                  </button>
+                )}
               </div>
             )}
           </section>

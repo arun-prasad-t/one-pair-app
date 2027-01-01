@@ -4,6 +4,8 @@ import {
   Camera,
   Check,
   CheckCheck,
+  Clock3,
+  CloudOff,
   ChevronDown,
   Copy,
   CornerUpLeft,
@@ -41,7 +43,7 @@ import {haptic, isAppHidden, onAppVisibility} from '../lib/platform'
 import {nativeBridge} from '../lib/native'
 import {lockState} from '../lib/security'
 import {settings} from '../lib/settings'
-import type {Space} from '../lib/space'
+import {relayPool, type Delivery, type Space} from '../lib/space'
 import {useActiveSpace, useSpaceVersion} from '../lib/spaces'
 import type {ImportedSticker} from '../lib/stickerLibrary'
 import type {CustomSticker, Msg} from '../lib/types'
@@ -314,6 +316,20 @@ const ChatMediaImg = ({
   return <img src={url} className={className} style={style} onClick={onClick} alt="" loading="lazy" decoding="async" />
 }
 
+const DeliveryTick = ({status, peerName}: {status: Delivery; peerName: string}) => {
+  const [Icon, label] = {
+    pending: [Clock3, 'Waiting to send'],
+    sent: [Check, `Sent, waiting for ${peerName}'s phone`],
+    delivered: [CheckCheck, 'Delivered'],
+    seen: [CheckCheck, 'Seen']
+  }[status] as [typeof Check, string]
+  return (
+    <span key={status} className={cx('tick', status)} role="img" aria-label={label} title={label}>
+      <Icon size={status === 'pending' ? 12 : 14} aria-hidden="true" />
+    </span>
+  )
+}
+
 type BubbleProps = {
   m: Msg
   mine: boolean
@@ -326,7 +342,8 @@ type BubbleProps = {
   reply?: Msg
   replyDeleted: boolean
   progress?: number
-  seen: boolean
+  status?: Delivery
+  fresh: boolean
   online: boolean
   peerName: string
   onLong: (m: Msg) => void
@@ -350,7 +367,8 @@ const Bubble = memo(function Bubble({
   reply,
   replyDeleted,
   progress,
-  seen,
+  status,
+  fresh,
   online,
   peerName,
   onLong,
@@ -673,7 +691,7 @@ const Bubble = memo(function Bubble({
   )
 
   return (
-    <div className={cx('msg', mine ? 'me' : 'them', gap && 'gap', grouped && 'grouped')} data-mid={m.id}>
+    <div className={cx('msg', mine ? 'me' : 'them', gap && 'gap', grouped && 'grouped', fresh && 'fresh')} data-mid={m.id}>
       <div className="msg-row-wrap" ref={rowRef}>
         <span className="swipe-reply-ico left" ref={leftIcoRef} aria-hidden="true">
           <CornerUpLeft size={16} />
@@ -706,13 +724,13 @@ const Bubble = memo(function Bubble({
 
       {reacts && Object.keys(reacts).length > 0 && (
         <button type="button" className="reacts" onClick={() => onLong(m)} aria-label="Change reaction">
-          {Object.values(reacts).join('')}
+          <span key={Object.values(reacts).join('')} className="react-pop">{Object.values(reacts).join('')}</span>
         </button>
       )}
       {showMeta && (
         <div className="meta">
           <span>{fmtTime(m.ts)}</span>
-          {mine && (seen ? <CheckCheck size={14} className="seen-ico" aria-label="Seen" /> : <Check size={13} aria-label="Sent" />)}
+          {status && <DeliveryTick status={status} peerName={peerName} />}
         </div>
       )}
     </div>
@@ -1031,6 +1049,7 @@ export default function Chat() {
   const bodyRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const stick = useRef(true)
+  const openedAt = useRef(Date.now())
   const wallpaper = useWallpaperCss()
   const theme = settings.use(s => s.theme)
 
@@ -1118,7 +1137,6 @@ export default function Chat() {
 
   if (!space) return null
   const peer = space.peerProfile()
-  const peerRead = space.reads.get(space.peer) ?? 0
   const lastMine = [...visible].reverse().find(m => m.from === space.me && m.kind !== 'touch' && m.kind !== 'call')
   const lastSeen = space.lastSeen.get(space.peer)
   const opaqueTheme = theme !== 'glass' && theme !== 'aurora'
@@ -1166,7 +1184,8 @@ export default function Chat() {
         reply={replyMsg}
         replyDeleted={!!(replyMsg && space.deleted.get(replyMsg.id))}
         progress={m.mediaId ? space.transfers.get(m.mediaId) : undefined}
-        seen={m.from === space.me && peerRead >= m.ts}
+        status={m.from === space.me ? space.delivery(m) : undefined}
+        fresh={m.ts >= openedAt.current}
         online={space.online}
         peerName={peer.name}
         onLong={setAction}
@@ -1181,7 +1200,8 @@ export default function Chat() {
     prev = m
   }
 
-  const status = space.peerTyping ? 'typing…' : space.online ? 'online' : lastSeen ? `last seen ${fmtAgo(lastSeen)}` : space.conn === 'searching' ? 'connecting…' : 'offline'
+  const waiting = space.syncStatus() === 'pending' && !space.online && (!navigator.onLine || (settings.get().mailbox && relayPool.connected === 0))
+  const status = space.peerTyping ? 'typing…' : space.reachable ? (space.peerPresence.visible === false ? 'away' : 'online') : lastSeen ? `last seen ${fmtAgo(lastSeen)}` : space.conn === 'searching' ? 'connecting…' : 'offline'
   const myActReact = action ? space.reactions.get(action.id)?.[space.me] : undefined
   const alreadySavedSticker = !!(action?.mediaId && [...space.stickers.values()].some(s => s.mediaId === action.mediaId))
   const savedStickerEntry = stickerView?.mediaId ? [...space.stickers.values()].find(s => s.mediaId === stickerView.mediaId) : undefined
@@ -1236,11 +1256,11 @@ export default function Chat() {
   return (
     <div className="chat" style={opaqueTheme && wallpaper ? {background: wallpaper} : undefined}>
       <div className="chat-head">
-        <Avatar p={peer} size={40} conn={space.conn} />
+        <Avatar p={peer} size={40} conn={space.reachable ? 'online' : space.conn} />
         <div className="grow">
           <h3 className="ellipsis" style={{fontFamily: 'var(--font-display)', fontSize: 17}}>{peer.name}</h3>
-          <div className="tiny" style={{color: space.peerTyping || space.online ? 'var(--accent-fg)' : 'var(--text-2)', fontWeight: space.peerTyping || space.online ? 600 : undefined}}>
-            {status}
+          <div className="tiny" style={{color: space.peerTyping || space.reachable ? 'var(--accent-fg)' : 'var(--text-2)', fontWeight: space.peerTyping || space.reachable ? 600 : undefined}}>
+            <span key={status} className="status-swap">{status}</span>
           </div>
         </div>
         <button type="button" className="icon-btn plain" onClick={() => space.call.start(false)} aria-label="Voice call">
@@ -1251,18 +1271,24 @@ export default function Chat() {
         </button>
       </div>
 
+      {waiting && (
+        <div className="sync-strip" role="status">
+          <CloudOff size={14} aria-hidden="true" /> No connection. Messages send by themselves when you're back online.
+        </div>
+      )}
+
       <div className="chat-body-wrap">
         <div className="chat-body" ref={bodyRef} onScroll={onScroll}>
           {all.length === 0 && (
             <div style={{margin: 'auto', paddingInline: 12}}>
               <Empty icon={<MessageCircleHeart size={24} />} title={`Say hi to ${peer.name}`}>
-                Messages travel directly between your phones. Swipe any message to reply, or import your WhatsApp stickers from the smile tray.
+                Messages are end-to-end encrypted and arrive even if one of you is offline. Swipe any message to reply, or import your WhatsApp stickers from the smile tray.
               </Empty>
             </div>
           )}
           {rows}
           {space.peerTyping && (
-            <div className="msg them gap">
+            <div className="msg them gap fresh" role="status" aria-label={`${peer.name} is typing`}>
               <div className="bubble typing">
                 <i />
                 <i />

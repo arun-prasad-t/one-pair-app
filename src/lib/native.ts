@@ -48,6 +48,8 @@ type OnePairNative = {
     sender?: string
     kind?: 'message' | 'event'
     ts?: number
+    key?: string
+    slot?: string
   }): Promise<{shown?: boolean; reason?: string}>
   sendTestNotification(): Promise<{shown: boolean; reason?: string}>
   showCall(o: {name: string; video: boolean}): Promise<void>
@@ -56,7 +58,9 @@ type OnePairNative = {
   notificationStatus(): Promise<NativeNotificationStatus>
   openNotificationSettings(): Promise<void>
   getVisibility(): Promise<{hidden: boolean}>
-  configureBackground(o: {keepAlive: boolean; ntfyEnabled: boolean; ntfyServer: string; ntfyTopics: string[]}): Promise<void>
+  configureBackground(o: {keepAlive: boolean; ntfyEnabled: boolean; ntfyServer: string; ntfyTopics: string[]; ntfyKeys: Record<string, string>; activityAlerts: boolean}): Promise<void>
+  /** Sends a wake-up ping as a plain HTTP client; ntfy.sh refuses publishes that come from a web view. */
+  publishPing(o: {url: string; body: string; headers: Record<string, string>}): Promise<{status: number}>
   updateKeepAliveStatus(o: {title: string; text: string}): Promise<void>
   startKeepAlive(o?: {callAudio?: boolean; callVideo?: boolean}): Promise<void>
   stopKeepAlive(): Promise<void>

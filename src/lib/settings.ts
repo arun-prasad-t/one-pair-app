@@ -30,7 +30,7 @@ export type Settings = {
   quietStart: number // hour 0-23
   quietEnd: number
   // connectivity
-  useCommunityTurn: boolean
+  mailbox: boolean // deliver through encrypted public relays when phones can't connect directly
   customIce: IceServer[]
   ntfyEnabled: boolean
   keepAlive: boolean // Android: foreground service so messages & calls arrive while in background
@@ -69,9 +69,9 @@ export const settings = createStore<Settings>(
     activityAlerts: true,
     quietStart: 22,
     quietEnd: 8,
-    useCommunityTurn: true,
+    mailbox: true,
     customIce: [],
-    ntfyEnabled: false,
+    ntfyEnabled: true,
     keepAlive: true,
     ntfyServer: 'https://ntfy.sh',
     caffeineGoal: 4,
@@ -93,13 +93,6 @@ export const STUN_SERVERS: IceServer[] = [
   {urls: 'stun:global.stun.twilio.com:3478'}
 ]
 
-// Public community relay (Open Relay Project). Free and rate-limited – add your own TURN for reliability.
-export const COMMUNITY_TURN: IceServer[] = [
-  {urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject'},
-  {urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject'},
-  {urls: 'turns:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject'}
-]
-
 // Migrate the retired "biometric + PIN" mode to biometric (which always has PIN as fallback).
 if ((settings.get().lockMode as string) === 'both') settings.set({lockMode: 'bio'})
 
@@ -109,7 +102,13 @@ if (!localStorage.getItem('onepair.purpleDefaultV1')) {
   localStorage.setItem('onepair.purpleDefaultV1', '1')
 }
 
+// Wake-up pings used to be off and carried a readable title. They're now end-to-end encrypted and are what makes
+// notifications arrive while Android has the app closed, so switch them on once for existing users.
+if (!localStorage.getItem('onepair.pingsDefaultV2')) {
+  settings.set({ntfyEnabled: true})
+  localStorage.setItem('onepair.pingsDefaultV2', '1')
+}
+
 export const iceServers = (): IceServer[] => {
-  const s = settings.get()
-  return [...STUN_SERVERS, ...s.customIce, ...(s.useCommunityTurn ? COMMUNITY_TURN : [])]
+  return [...STUN_SERVERS, ...settings.get().customIce]
 }

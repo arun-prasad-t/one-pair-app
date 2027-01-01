@@ -57,6 +57,9 @@ export type Mood = {emoji: string; label: string; note?: string; ts: number}
 
 export type DailyEntry = {q: string; answers: Record<string, {text: string; ts: number}>}
 
+/** Kept per person as well, so two answers written offline can't overwrite each other. */
+export type DailyAnswer = {q: string; text: string; ts: number}
+
 export type DailyPhoto = {mediaId: string; ts: number; caption?: string; from: string}
 
 export type Loc = {lat: number; lng: number; acc: number; ts: number; sharing: boolean; label?: string}

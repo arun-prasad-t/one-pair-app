@@ -6,12 +6,14 @@ import {exportBackup, importBackup} from '../lib/backup'
 import {identity, removePair, type Mode} from '../lib/identity'
 import {avatarFromFile, compressImage, pickFiles} from '../lib/media'
 import {goTab, type Sub} from '../lib/nav'
-import {ensureNotifyPermission, ntfyTopicFor, sendTestAlert, toast} from '../lib/notify'
+import {canPublishPings, ensureNotifyPermission, sendTestAlert, toast} from '../lib/notify'
 import {isNative, onAppVisibility} from '../lib/platform'
 import {nativeBridge, type NativeNotificationStatus} from '../lib/native'
 import {biometryAvailable, enrollWebBiometric, lockNow, setPin} from '../lib/security'
-import {ACCENTS, COMMUNITY_TURN, iceServers, settings, type IceServer, type LockMode, type ThemeName} from '../lib/settings'
+import {ACCENTS, iceServers, settings, type IceServer, type LockMode, type ThemeName} from '../lib/settings'
 import {getSpace, reconnectAll, useActiveSpace, useSpaceIds, useSpaceVersion} from '../lib/spaces'
+import {relayPool} from '../lib/space'
+import {MAILBOX_RELAYS} from '../lib/relayPool'
 import {cx, todayKey} from '../lib/util'
 import {putMedia} from '../lib/idb'
 
@@ -323,11 +325,6 @@ const Connection = () => {
   useSpaceVersion(space)
   const [test, setTest] = useState<string>('')
   const [turn, setTurn] = useState<IceServer>({urls: 'turn:', username: '', credential: ''})
-  const [topic, setTopic] = useState('')
-
-  useEffect(() => {
-    if (space) ntfyTopicFor(space, space.me).then(setTopic)
-  }, [space])
 
   const [status, setStatus] = useState<NativeNotificationStatus | null>(null)
   const checkStatus = () => {
@@ -364,7 +361,7 @@ const Connection = () => {
     try {
       const t = await testIce(iceServers())
       setTest(
-        `${t.has('srflx') ? '✅ STUN reachable (direct P2P likely works)' : '⚠️ No STUN response'}\n${t.has('relay') ? '✅ TURN relay available (works behind strict NATs)' : '⚠️ No TURN relay – strict networks may fail'}`
+        `${t.has('srflx') ? '✅ STUN reachable (direct P2P likely works)' : '⚠️ No STUN response'}\n${t.has('relay') ? '✅ TURN relay available (works behind strict NATs)' : '⚠️ No TURN server – calls may fail on mobile data (messages still sync)'}`
       )
     } catch (e) {
       setTest(`Error: ${(e as Error).message}`)
@@ -385,7 +382,9 @@ const Connection = () => {
               <Avatar p={sp.peerProfile()} size={36} conn={sp.conn} />
               <div className="grow">
                 <div style={{fontWeight: 600}}>{sp.peerProfile().name}</div>
-                <div className="tiny muted">{sp.online ? 'Connected directly' : sp.conn === 'searching' ? 'Waiting for them to come online' : 'Offline'}</div>
+                <div className="tiny muted">{sp.online ? 'Connected directly' : sp.reachable ? 'Connected through the encrypted relay' : 'Not online right now'}
+                  {' · '}
+                  {{synced: 'everything delivered', sent: 'waiting for them to open OnePair', pending: 'sending…'}[sp.syncStatus()]}</div>
               </div>
             </div>
           )
@@ -398,11 +397,25 @@ const Connection = () => {
         </button>
       </div>
 
+      <div className="card" style={{marginTop: 14}}>
+        <Row
+          title="Deliver while apart"
+          sub={
+            s.mailbox
+              ? `Edits and photos wait, encrypted, on public relays until your pair's phone collects them. ${relayPool.connected} of ${MAILBOX_RELAYS.length} relays connected.`
+              : 'Off: things only sync while both phones are open and directly connected.'
+          }
+        >
+          <Switch checked={s.mailbox} onChange={mailbox => settings.set({mailbox})} label="Deliver while apart" />
+        </Row>
+        <div className="tiny muted">Relays see random ids, sizes and timing, never names or content. Large videos and files wait for a direct connection.</div>
+      </div>
+
       {nativeBridge && (
         <div className="card" style={{marginTop: 14}}>
           <h3>Reachability</h3>
           <p className="tiny muted">
-            With no server, OnePair stays reachable in the background using a silent notification and wakes periodically to keep your connection alive. Swiping it away from recent apps stops direct P2P until reopened.
+            OnePair stays reachable in the background using a silent notification. If you swipe it away, wake-up pings still notify you, and everything syncs when you open it again. Calls need the app running.
           </p>
           <Row title="Stay reachable in background" sub={status?.serviceRunning ? 'Running ✓' : 'Off'}>
             <Switch checked={s.keepAlive} onChange={keepAlive => settings.set({keepAlive})} />
@@ -430,11 +443,8 @@ const Connection = () => {
       <div className="card" style={{marginTop: 14}}>
         <h3>STUN / TURN servers</h3>
         <p className="tiny muted">
-          STUN lets your phones find each other. TURN relays encrypted traffic when a direct path is impossible (e.g. strict mobile carriers). Relayed data stays end-to-end encrypted.
+          Messages and moments don't need this. Calls and full-size videos do need a direct path, which many mobile carriers block. Adding your own TURN server makes them work there too, still end-to-end encrypted.
         </p>
-        <Row title="Community TURN relay" sub={`${COMMUNITY_TURN[0].urls.split(':')[1]} – free, rate-limited`}>
-          <Switch checked={s.useCommunityTurn} onChange={useCommunityTurn => settings.set({useCommunityTurn})} />
-        </Row>
         {s.customIce.map((srv, i) => (
           <div key={i} className="list-row">
             <div className="grow small ellipsis">{srv.urls}</div>
@@ -469,21 +479,16 @@ const Connection = () => {
       </div>
 
       <div className="card" style={{marginTop: 14}}>
-        <Row title="Wake-up pings (ntfy)" sub="Optional. Wakes your phone if Android pauses OnePair or your pair is offline. No message content is sent.">
+        <Row title="Wake-up pings (ntfy)" sub="Notifies you even when Android has closed OnePair. Text is encrypted for your phones only.">
           <Switch checked={s.ntfyEnabled} onChange={ntfyEnabled => settings.set({ntfyEnabled})} />
         </Row>
         {s.ntfyEnabled && (
           <div className="col" style={{marginTop: 8}}>
             <input className="input" value={s.ntfyServer} onChange={e => settings.set({ntfyServer: e.target.value})} />
-            <div className="small">
-              <b>No extra app needed on Android:</b> OnePair now listens natively in the background so pings arrive even if the app is paused or after a reboot.
-            </div>
-            <div className="tiny muted">Optional external ntfy topic (derived from your pair secret):</div>
-            <div className="code" style={{fontSize: 14, letterSpacing: 0}}>{topic}</div>
-            <button className="btn ghost sm" onClick={() => navigator.clipboard.writeText(topic).then(() => toast({title: 'Topic copied'}))}>
-              Copy topic
-            </button>
-            <div className="tiny muted">Both of you need this switched on so pings wake each other when offline.</div>
+            <div className="tiny muted">No extra app needed. Keep this on for both of you, with the same server.</div>
+            {!canPublishPings() && (
+              <div className="tiny muted">ntfy.sh doesn't accept pings sent from a web browser. Use the Android app to send them, or enter your own ntfy server.</div>
+            )}
           </div>
         )}
       </div>

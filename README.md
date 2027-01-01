@@ -1,6 +1,6 @@
 # OnePair 💞
 
-A private little world for two: best friends or couples. **No backend, no accounts, no cloud.** Your two phones talk directly to each other over WebRTC, and everything you share lives only on those two devices, kept in sync automatically.
+A private little world for two: best friends or couples. **No backend of our own and no accounts.** Your two phones talk directly to each other over WebRTC whenever they can. When they can't, end-to-end encrypted copies wait on public relays that can't read them, so things still arrive when only one of you is online.
 
 <p align="center">
   <img src="docs/screenshots/hero.jpg" alt="OnePair: Home, Chat, Moments and Play screens" width="100%">
@@ -47,13 +47,14 @@ A private little world for two: best friends or couples. **No backend, no accoun
 
 1. **Pairing.** Person A shares a 12-character code. Person B enters it. Both join a rendezvous room derived from the code and run an ECDH key exchange. Both screens show the same 5 emojis, and A taps Accept. A then sends a random 256-bit **pair secret**, encrypted with the ECDH key.
 2. **Private room.** The room id, signaling password and an HMAC key are all derived from the pair secret with HKDF. Signaling messages are AES-GCM encrypted, and a mutual challenge-response handshake lets only the paired device in.
-3. **Sync.** All shared state (messages, days, lists, games, moods, locations…) is one [Yjs](https://yjs.dev) CRDT document per pair, persisted in IndexedDB. When the phones connect they exchange state vectors and send each other only what's missing. Edits made offline merge automatically.
-4. **Media** is stored as blobs in IndexedDB and streamed over the data channel. Anything the other phone is missing is requested automatically on reconnect.
-5. **Calls** use the same peer connection: ring, accept and end signals go over the data channel, and audio/video go over SRTP.
+3. **Sync.** All shared state (messages, days, lists, games, moods, locations…) is one [Yjs](https://yjs.dev) CRDT document per pair, persisted in IndexedDB. When the phones connect they exchange state vectors and send each other only what's missing. Edits made offline merge automatically. Each phone also tells the other exactly what it has, so a lost update is noticed and resent.
+4. **Deliver while apart.** Each change is also sealed (AES-GCM, key derived from the pair secret) and left on several public Nostr relays for the other phone to pick up, so the two apps never have to be open at the same moment. Copies expire by themselves. Turn it off under **More → Connection** to go back to direct-only sync.
+5. **Media** is stored as blobs in IndexedDB and streamed over the data channel. Photos also travel through the relays, as a reduced preview when they're large; the original follows on the next direct connection.
+6. **Calls** use the same peer connection: ring, accept and end signals go over the data channel, and audio/video go over SRTP.
 
 **Restore.** If someone reinstalls, the other person shares their code again, and when accepting picks **"Restore space with …"**. The full history syncs back. An encrypted backup file can also be exported from Settings.
 
-**Limitations of having no server.** Messages are delivered when both apps are online at the same time; until then they wait on the sender's device. For a heads-up while the app is closed, enable optional **ntfy wake-up pings** (Settings → Connection). These are content-free notifications through [ntfy.sh](https://ntfy.sh) or your own ntfy server.
+**Limitations of having no server.** Videos and large files need a direct connection, so they wait until both apps are online. Calls do too. Public relays are best-effort, which is why several are used at once and everything is re-checked on the next connection. Notifications while the app is closed use **ntfy wake-up pings** (Settings → Connection, on by default), sent by the Android app through [ntfy.sh](https://ntfy.sh) or your own ntfy server with their text encrypted. ntfy.sh doesn't accept pings sent from web pages, so the web version can only send them through your own server.
 
 ## Tech stack
 
@@ -124,14 +125,15 @@ The **CI** workflow runs on every push and PR: it typechecks, builds the web app
 ## Connectivity
 
 STUN servers (Google, Cloudflare, Twilio) are built in. Most home Wi-Fi works directly. Strict mobile networks need a **TURN** relay:
-- A free community relay (Open Relay Project) is enabled by default. It's rate-limited and best-effort.
-- For reliability, add your own under **More → Connection** (for example a self-hosted [coturn](https://github.com/coturn/coturn), Cloudflare Calls TURN, or a Metered.ca free-tier account). The **Test connectivity** button reports whether STUN and TURN are reachable.
+- Messages, memories, coffee and photos don't need one: they use the encrypted relays instead. Calls, videos and large files do.
+- No TURN relay is built in, because the free community one used before no longer works.
+- Add your own under **More → Connection** (for example a self-hosted [coturn](https://github.com/coturn/coturn), Cloudflare Calls TURN, or a Metered.ca free-tier account). The **Test connectivity** button reports whether STUN and TURN are reachable.
 
 Relayed traffic stays end-to-end encrypted. A TURN server only forwards encrypted packets.
 
 ## Privacy and security
 
-- No analytics and no accounts. The only network peers are Nostr relays (which see encrypted, rotating signaling blobs), STUN/TURN servers, OpenStreetMap tiles, Picsum (daily images) and, if you enable it, ntfy.
+- No analytics and no accounts. The only network peers are Nostr relays (which see encrypted signaling and sealed sync data, plus your IP address and when it was sent), STUN/TURN servers, OpenStreetMap tiles, Picsum (daily images) and ntfy (encrypted text; can be turned off).
 - Android cloud backup and device-transfer are disabled for app data, so pair secrets never leave the phone.
 - The PIN is a salted PBKDF2-SHA256 hash (210k iterations) with exponential back-off after 5 wrong attempts.
 

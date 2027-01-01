@@ -80,6 +80,15 @@ export const compressImage = async (file: Blob, max = 1600, quality = 0.82): Pro
   return {blob, w, h}
 }
 
+/** A reduced WebP that fits in `maxBytes`, for relaying a photo while the partner is offline. */
+export const photoPreview = async (file: Blob, maxBytes: number): Promise<Blob | null> => {
+  for (const [max, q] of [[1280, 0.74], [1080, 0.66], [800, 0.6], [600, 0.5]] as const) {
+    const {blob} = await compressImage(file, max, q)
+    if (blob.size <= maxBytes) return blob
+  }
+  return null
+}
+
 export const avatarFromFile = async (file: Blob) => {
   const {blob} = await compressImage(file, 160, 0.8)
   return new Promise<string>(res => {

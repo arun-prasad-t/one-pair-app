@@ -41,6 +41,12 @@ export type CaffeineHistoryItem = {
   mine: number
   theirs: number
   myLogs: number[]
+  theirLogs: number[]
+}
+
+export type CoffeeMemory = CaffeineHistoryItem & {
+  /** Cups you had within half an hour of each other. */
+  together: boolean
 }
 
 export type CaffeineStats = {
@@ -49,6 +55,8 @@ export type CaffeineStats = {
   todayMg: number
   todayLogs: number[]
   weekDays: CaffeineWeekDay[]
+  /** Partner's cups for the same seven days. */
+  peerWeek: number[]
   weekTotal: number
   weekAvg: number
   monthTotal: number
@@ -99,6 +107,7 @@ export const caffeineStats = (space: Space, deviceId: string, mgPerCup: number, 
       count
     })
   }
+  const peerWeek = weekDays.map(d => peerByDay.get(d.key)?.count ?? 0)
   const weekAvg = Math.round((weekTotal / 7) * 10) / 10
 
   // Month grid counts (Sunday-first local grid matching Moments calendar)
@@ -166,7 +175,7 @@ export const caffeineStats = (space: Space, deviceId: string, mgPerCup: number, 
     const mine = byDay.get(key)?.count ?? 0
     const theirs = peerByDay.get(key)?.count ?? 0
     if (mine <= 0 && theirs <= 0) continue
-    history.push({key, mine, theirs, myLogs: byDay.get(key)?.logs ?? []})
+    history.push({key, mine, theirs, myLogs: byDay.get(key)?.logs ?? [], theirLogs: peerByDay.get(key)?.logs ?? []})
   }
   history.sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0))
 
@@ -176,6 +185,7 @@ export const caffeineStats = (space: Space, deviceId: string, mgPerCup: number, 
     todayMg,
     todayLogs,
     weekDays,
+    peerWeek,
     weekTotal,
     weekAvg,
     monthTotal,
@@ -190,6 +200,14 @@ export const caffeineStats = (space: Space, deviceId: string, mgPerCup: number, 
     history
   }
 }
+
+const HALF_HOUR = 30 * 60_000
+
+/** Days you both had coffee, newest first. Built from the synced log, so both phones show the same memories. */
+export const coffeeMemories = (stats: CaffeineStats): CoffeeMemory[] =>
+  stats.history
+    .filter(h => h.mine > 0 && h.theirs > 0)
+    .map(h => ({...h, together: h.myLogs.some(a => h.theirLogs.some(b => Math.abs(a - b) <= HALF_HOUR))}))
 
 export type WidgetSnapshot = {
   today: string

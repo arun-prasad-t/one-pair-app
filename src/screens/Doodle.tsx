@@ -93,7 +93,7 @@ export default function Doodle() {
     <main className="screen full">
       <TopBar
         title="Doodle together"
-        sub={space.online ? 'Live with ' + space.peerProfile().name : 'Syncs when you are both online'}
+        sub={space.online ? 'Live with ' + space.peerProfile().name : 'Syncs by itself'}
         right={
           <button type="button" className="icon-btn accent" onClick={sendToChat} aria-label="Send doodle to chat">
             <Send size={17} aria-hidden="true" />

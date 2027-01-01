@@ -92,7 +92,18 @@ export class CallController {
     if (!this.space.online) {
       const name = this.space.peerProfile().name
       if (settings.get().ntfyEnabled) {
-        pingPartner(this.space, `📞 ${identity.get().profile.name || 'Your pair'} is trying to call you`, true)
+        pingPartner(
+          this.space,
+          {
+            key: `call:${Date.now()}`,
+            title: identity.get().profile.name || 'Your pair',
+            body: '📞 Is trying to call you. Tap to open OnePair.',
+            route: {pairId: this.space.pair.id, tab: 'chat'},
+            kind: 'message',
+            ts: Date.now()
+          },
+          true
+        )
         this.set({error: `${name} is offline – we sent them a wake-up ping. Try again when they open OnePair.`})
       } else this.set({error: `${name} isn't reachable right now. They need OnePair running (it stays reachable in the background unless swiped away).`})
       return

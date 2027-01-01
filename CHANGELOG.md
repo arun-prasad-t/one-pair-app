@@ -6,6 +6,25 @@ Each `## [x.y.z]` section becomes the GitHub Release notes for tag `vx.y.z`.
 
 ## [Unreleased]
 
+**Both phones need this version** for offline delivery and the new delivery ticks.
+
+### Added
+- **Deliver while apart:** messages, memories, photos, coffee and everything else now arrive even if the two apps are never open together. End-to-end encrypted copies wait on several public relays. On by default; switch it off under **More → Connection**.
+- **Coffee together:** both people's cups, times and weekly bars are shown, and days you both had coffee appear in the **Memories** timeline and the Memory Calendar.
+- **Delivery ticks** in chat (waiting, sent, delivered, seen), a "no connection" strip, and short animations for new messages, reactions, photos and status changes. All respect reduced motion.
+
+### Fixed
+- Changes lost on a weak connection are now detected and resent, instead of silently blocking everything after them.
+- Photos that failed to transfer no longer stop newer ones from syncing.
+- The app no longer interrupts its own connection attempts, and replaces dead connections properly.
+- Wake-up pings on Android are sent natively. ntfy.sh had been refusing the ones sent from the web view, and names with emoji or non-Latin letters broke them too.
+- Notifications reappearing, missing after a network change, or stopping when the app was swiped away.
+- Daily answers written while both were offline no longer overwrite each other.
+
+### Changed
+- **Wake-up pings are on by default** and their text is encrypted. Coffee and mood updates use a quieter notification channel.
+- Removed the built-in community TURN relay, which no longer works. Calls on strict mobile networks need your own.
+
 ## [1.3.0] - 2026-12-30
 
 ### Added

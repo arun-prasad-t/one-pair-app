@@ -6,8 +6,8 @@ import {avatarFromFile, pickFiles} from '../lib/media'
 import {cx} from '../lib/util'
 
 const FEATURES = [
-  {icon: Radio, title: 'Truly peer-to-peer', body: 'Messages, calls and photos travel straight between your two phones. No accounts, no cloud, no server.'},
-  {icon: Lock, title: 'Private by design', body: 'End-to-end encrypted connections, PIN and biometric lock, and only two devices ever hold your data.'},
+  {icon: Radio, title: 'Peer-to-peer first', body: 'Messages, calls and photos travel straight between your two phones. When one of you is offline, a locked copy waits on public relays until they are back. No accounts.'},
+  {icon: Lock, title: 'Private by design', body: 'End-to-end encrypted connections, PIN and biometric lock, and only your two devices hold the key.'},
   {icon: Sparkles, title: 'Made for two', body: 'Daily questions, memories, countdowns, games, a shared doodle canvas and gentle "thinking of you" taps.'}
 ]
 

@@ -1,10 +1,12 @@
+import {hkdf, seal} from './crypto'
+import {identity} from './identity'
 import {nativeBridge} from './native'
 import {openRoute, type Route} from './nav'
 import {isNative, withSystemUi} from './platform'
 import {settings} from './settings'
 import type {Space} from './space'
 import {createStore} from './store'
-import {uid} from './util'
+import {fromB64, uid} from './util'
 
 // In-app toasts
 export type Toast = {id: string; title: string; body?: string; icon?: string; action?: () => void}
@@ -65,7 +67,16 @@ export type NotifyOpts = {
   sender?: string
   kind?: 'message' | 'event'
   ts?: number
+  /** Identifies the thing being announced, so it's shown once whichever route it arrives by. */
   tag?: string
+}
+
+/** Updates of these kinds replace the previous one instead of stacking up. */
+const REPLACING = new Set(['coffee', 'mood', 'loc', 'ttt', 'wyr', 'tot', 'tod', 'react', 'daily', 'photo'])
+
+export const slotOf = (tag?: string) => {
+  const kind = tag?.split(':')[0] ?? ''
+  return REPLACING.has(kind) ? kind : undefined
 }
 
 let nid = 4000
@@ -84,7 +95,9 @@ export const notifyNow = async (title: string, body: string, route?: Route, opts
             pairId: opts?.pairId,
             sender: opts?.sender ?? title,
             kind: opts?.kind ?? 'event',
-            ts: opts?.ts ?? Date.now()
+            ts: opts?.ts ?? Date.now(),
+            key: opts?.tag,
+            slot: slotOf(opts?.tag)
           })
           // If native intentionally declined due to user-disabled permissions/channel, do NOT fall back to AlarmManager.
           return res?.shown !== false
@@ -107,7 +120,14 @@ export const notifyNow = async (title: string, body: string, route?: Route, opts
       })
       return true
     } else if ('Notification' in window && Notification.permission === 'granted') {
-      const n = new Notification(title, {body, icon: 'icon.svg', tag: opts?.tag ?? route?.focus ?? opts?.pairId ?? 'onepair'})
+      const tag = slotOf(opts?.tag) ?? opts?.tag ?? route?.focus ?? opts?.pairId ?? 'onepair'
+      // Installed web apps on Android may only notify through their service worker.
+      const sw = await navigator.serviceWorker?.getRegistration()
+      if (sw?.active) {
+        await sw.showNotification(title, {body, icon: 'icon.svg', badge: 'icon.svg', tag, data: {route: routeJson}})
+        return true
+      }
+      const n = new Notification(title, {body, icon: 'icon.svg', tag})
       n.onclick = () => {
         window.focus()
         if (route) openRoute(route)
@@ -173,27 +193,90 @@ export const scheduleNotifications = async (items: {at: Date; title: string; bod
   }
 }
 
-// ntfy wake-up pings: optional, content-free, when partner is offline or stale.
+// ---------- Wake-up pings ----------
+// Sent when the partner can't be reached directly. The text is encrypted for the partner's phone: the ntfy server
+// sees a random topic and ciphertext. Android shows it even if the app was swiped away.
 
-export const ntfyTopicFor = async (space: Space, device: string) => `onepair-${await space.derive(`ntfy:${device}`, 12)}`
+export type Ping = {key: string; title: string; body: string; route?: Route; kind: 'message' | 'event'; ts: number}
 
-const lastPing = new Map<string, number>()
+const MAX_SEALED = 3900 // ntfy turns bodies over 4096 bytes into attachments
+const topicFor = async (space: Space, label: string, device: string) => `onepair-${await space.derive(`${label}:${device}`, 12)}`
 
-export const pingPartner = async (space: Space, title: string, urgent = false) => {
+export const ntfyTopicFor = (space: Space, device: string) => topicFor(space, 'ntfy2', device)
+/** Topic used by app versions before 1.5, still listened to until both phones are updated. */
+export const legacyTopicFor = (space: Space, device: string) => topicFor(space, 'ntfy', device)
+export const pingKeyFor = (space: Space) => hkdf(fromB64(space.pair.secret), 'ntfy-key')
+
+type PingQueue = {items: Ping[]; urgent: boolean; timer?: ReturnType<typeof setTimeout>; lastAt: number; fails: number}
+const queues = new Map<string, PingQueue>()
+
+export const pingPartner = (space: Space, ping: Ping, urgent = false) => {
+  if (!settings.get().ntfyEnabled || (space.online && !space.isPeerStale())) return
+  const q = queues.get(space.pair.id) ?? {items: [], urgent: false, lastAt: 0, fails: 0}
+  queues.set(space.pair.id, q)
+  const slot = slotOf(ping.key)
+  q.items = [...q.items.filter(i => i.key !== ping.key && (!slot || slotOf(i.key) !== slot)), ping].slice(-8)
+  q.urgent ||= urgent
+  // Group a burst into one ping, but never throw any of it away.
+  armPing(space, q, urgent ? 0 : Math.max(1500, 5000 - (Date.now() - q.lastAt)))
+}
+
+const armPing = (space: Space, q: PingQueue, delay: number) => {
+  if (q.timer && delay > 0) return
+  clearTimeout(q.timer)
+  q.timer = setTimeout(() => {
+    q.timer = undefined
+    void flushPings(space, q)
+  }, delay)
+}
+
+const sealPings = async (space: Space, items: Ping[]) => {
+  const key = await pingKeyFor(space)
+  let list = items.map(i => ({k: i.key, t: i.title.slice(0, 80), b: i.body.slice(0, 220), r: i.route && JSON.stringify(i.route), e: i.kind === 'event', ts: i.ts}))
+  for (;;) {
+    const payload = {p: space.pair.id, s: identity.get().profile.name || 'Your pair', i: list}
+    const body = `1.${await seal(key, new TextEncoder().encode(JSON.stringify(payload)))}`
+    if (body.length <= MAX_SEALED || list.length <= 1) return body
+    list = list.slice(1)
+  }
+}
+
+/** ntfy.sh refuses publishes made by web pages, so the web version can only ping through a self-hosted server. */
+export const canPublishPings = () => isNative || !/^https?:\/\/(www\.)?ntfy\.sh\/?$/i.test(settings.get().ntfyServer.trim())
+
+const publishPing = async (url: string, body: string, headers: Record<string, string>) => {
+  const status = nativeBridge ? (await nativeBridge.publishPing({url, body, headers})).status : (await fetch(url, {method: 'POST', body, headers})).status
+  if (status < 200 || status >= 300) throw new Error(String(status))
+}
+
+const flushPings = async (space: Space, q: PingQueue) => {
+  q.items = q.items.filter(i => Date.now() - i.ts < 12 * 3600_000)
   const s = settings.get()
-  if (!s.ntfyEnabled) return
-  if (space.online && !space.isPeerStale()) return
-  const last = lastPing.get(space.pair.id) ?? 0
-  if (!urgent && Date.now() - last < 30_000) return
-  lastPing.set(space.pair.id, Date.now())
+  if (!q.items.length || !s.ntfyEnabled || !canPublishPings()) return
+  if (space.online && !space.isPeerStale()) {
+    q.items = []
+    return
+  }
+  const sending = q.items
+  const urgent = q.urgent
+  q.items = []
+  q.urgent = false
+  q.lastAt = Date.now()
   try {
-    const topic = await ntfyTopicFor(space, space.peer)
-    await fetch(`${s.ntfyServer.replace(/\/$/, '')}/${topic}`, {
-      method: 'POST',
-      body: 'Open OnePair to sync 💫',
-      headers: {Title: title, Tags: urgent ? 'telephone_receiver' : 'sparkles', Priority: urgent ? '5' : '4'}
-    })
+    const modern = space.peerProtocol >= 2
+    const topic = await (modern ? ntfyTopicFor : legacyTopicFor)(space, space.peer)
+    await publishPing(
+      `${s.ntfyServer.replace(/\/$/, '')}/${topic}`,
+      modern ? await sealPings(space, sending) : 'Open OnePair to sync 💫',
+      // Header values must be plain ASCII. Names with emoji or non-Latin letters here made the whole request fail.
+      {Title: 'OnePair', Tags: urgent ? 'telephone_receiver' : 'sparkles', Priority: urgent ? '5' : '4'}
+    )
+    q.fails = 0
   } catch {
-    /* offline */
+    const keys = new Set(q.items.map(i => i.key))
+    q.items = [...sending.filter(i => !keys.has(i.key)), ...q.items].slice(-8)
+    q.urgent ||= urgent
+    q.fails++
+    if (q.fails < 12) armPing(space, q, Math.min(300_000, 8000 * 2 ** Math.min(q.fails, 5)))
   }
 }

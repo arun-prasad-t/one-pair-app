@@ -29,7 +29,9 @@ export default function Caffeine() {
 
   if (!space || !stats) return null
   const peer = space.peerProfile()
-  const peerToday = space.getCaffeine(stats.todayKey, space.peer)?.count ?? 0
+  const peerEntry = space.getCaffeine(stats.todayKey, space.peer)
+  const peerToday = peerEntry?.count ?? 0
+  const peerLast = peerToday > 0 ? peerEntry?.logs?.at(-1) : undefined
   const maxGoal = Math.max(1, goal)
   const ringVal = Math.min(stats.todayCount, maxGoal)
   const fillRatio = Math.min(1, stats.todayCount / maxGoal)
@@ -66,7 +68,7 @@ export default function Caffeine() {
     }
   }
 
-  const weekMax = Math.max(maxGoal, ...stats.weekDays.map(d => d.count))
+  const weekMax = Math.max(maxGoal, ...stats.weekDays.map(d => d.count), ...stats.peerWeek)
   const yearMax = Math.max(1, ...stats.yearMonths.map(m => m.count))
   const statusText =
     stats.todayCount === 0
@@ -77,7 +79,7 @@ export default function Caffeine() {
 
   return (
     <main className="screen full">
-      <TopBar title="Caffeine tracker" sub="Synced with your pair & Memory Calendar" />
+      <TopBar title="Caffeine tracker" sub={`Shared with ${peer.name}`} />
 
       {/* Today Hero Card */}
       <section className="card caf-hero" aria-label="Today's caffeine">
@@ -130,9 +132,10 @@ export default function Caffeine() {
             <span className="chip on" style={{minHeight: 28, fontSize: 12}}>
               <Coffee size={13} aria-hidden="true" />
               {peer.name}: {peerToday} {peerToday === 1 ? 'cup' : 'cups'} today
+              {peerLast ? `, last at ${fmtTime(peerLast)}` : ''}
             </span>
           ) : (
-            <span className="tiny muted">Synced live with {peer.name} &amp; Memory Calendar</span>
+            <span className="tiny muted">{peer.name} hasn't logged a coffee today</span>
           )}
           {stats.todayLogs.length > 0 && (
             <div className="caf-log-chips" aria-label="Today's coffee times">
@@ -189,8 +192,10 @@ export default function Caffeine() {
           </div>
 
           {range === 'week' && (
+            <>
             <div className="caf-bars" role="list" aria-label="Last 7 days caffeine">
-              {stats.weekDays.map(d => {
+              {stats.weekDays.map((d, i) => {
+                const theirs = stats.peerWeek[i]
                 const isToday = d.key === stats.todayKey
                 const h = d.count > 0 ? Math.max(14, Math.round((d.count / weekMax) * 100)) : 4
                 return (
@@ -199,18 +204,24 @@ export default function Caffeine() {
                     type="button"
                     role="listitem"
                     className={cx('caf-bar-col', isToday && 'today')}
-                    aria-label={`${parseDateKey(d.key).toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'})}: ${d.count} ${d.count === 1 ? 'cup' : 'cups'}. Open in Memory Calendar`}
+                    aria-label={`${parseDateKey(d.key).toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'})}: ${d.count} ${d.count === 1 ? 'cup' : 'cups'}, ${peer.name} ${theirs}. Open in Memory Calendar`}
                     onClick={() => jumpCalendar(d.key)}
                   >
                     <span className="caf-bar-num tabular">{d.count}</span>
                     <span className="caf-bar-track">
                       <span className={cx('caf-bar-fill', d.count > 0 && 'filled', isToday && 'today')} style={{height: `${h}%`}} />
+                      <span className={cx('caf-bar-fill', theirs > 0 && 'peer')} style={{height: `${theirs > 0 ? Math.max(14, Math.round((theirs / weekMax) * 100)) : 4}%`}} />
                     </span>
                     <span className="caf-bar-lbl">{d.short}</span>
                   </button>
                 )
               })}
             </div>
+            <div className="caf-legend tiny muted" aria-hidden="true">
+              <span><i /> You</span>
+              <span><i className="peer" /> {peer.name}</span>
+            </div>
+            </>
           )}
 
           {range === 'month' && (
@@ -312,6 +323,7 @@ export default function Caffeine() {
                       {item.theirs > 0 && (
                         <span className="tiny muted">
                           {peer.name}: {item.theirs}
+                          {item.theirLogs.length > 0 && ` (${item.theirLogs.slice(-3).map(fmtTime).join(' · ')})`}
                         </span>
                       )}
                       {item.myLogs.length > 0 && (

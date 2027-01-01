@@ -32,7 +32,8 @@ export default defineConfig(({mode}) => ({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,woff2}'],
-        navigateFallback: 'index.html'
+        navigateFallback: 'index.html',
+        importScripts: ['notify-sw.js']
       }
     })
   ],

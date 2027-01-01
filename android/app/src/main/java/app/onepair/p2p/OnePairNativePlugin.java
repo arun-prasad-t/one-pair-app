@@ -88,6 +88,13 @@ public class OnePairNativePlugin extends Plugin {
     static final String KEY_NTFY_ENABLED = "bg_ntfy_enabled";
     static final String KEY_NTFY_SERVER = "bg_ntfy_server";
     static final String KEY_NTFY_TOPICS = "bg_ntfy_topics";
+    static final String KEY_NTFY_KEYS = "bg_ntfy_keys";
+    static final String KEY_NTFY_SINCE = "bg_ntfy_since";
+    static final String KEY_ACTIVITY_ALERTS = "bg_activity_alerts";
+    private static final String KEY_SHOWN = "shown_notification_keys";
+    private static final int MAX_SHOWN = 200;
+    /** Coffee, moods, reactions, games: shown normally, without the heads-up pop-over that messages get. */
+    static final String CH_ACTIVITY = "activity_v1";
     private static final String KEY_STICKER_FOLDERS = "sticker_folders";
     private static final long MAX_STICKER_BYTES = 2_500_000L;
     private static final int MAX_PAIR_LINES = 8;
@@ -279,6 +286,13 @@ public class OnePairNativePlugin extends Plugin {
             m.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
             nm.createNotificationChannel(m);
         }
+        if (nm.getNotificationChannel(CH_ACTIVITY) == null) {
+            NotificationChannel a = new NotificationChannel(CH_ACTIVITY, "Moments & activity", NotificationManager.IMPORTANCE_DEFAULT);
+            a.setDescription("Memories, photos, coffee, moods, reactions, letters and games from your pair");
+            a.enableVibration(false);
+            a.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+            nm.createNotificationChannel(a);
+        }
         if (nm.getNotificationChannel(CH_CALLS) == null) {
             NotificationChannel c = new NotificationChannel(CH_CALLS, "Incoming calls", NotificationManager.IMPORTANCE_HIGH);
             c.setDescription("Rings when your pair calls you");
@@ -359,12 +373,38 @@ public class OnePairNativePlugin extends Plugin {
         return 3000 + ((pairId.hashCode() & 0x7fffffff) % 1000);
     }
 
-    private static String checkCanPostReason(Context ctx) {
+    private static boolean isOurs(StatusBarNotification sbn) {
+        String ch = sbn.getNotification().getChannelId();
+        return CH_MESSAGES.equals(ch) || CH_ACTIVITY.equals(ch);
+    }
+
+    /**
+     * The same message can arrive directly, through the relay and as a wake-up ping. Remembers what was shown
+     * (also across process restarts) and returns false if this key was already on screen once.
+     */
+    static synchronized boolean claimKey(Context ctx, String key) {
+        if (key == null || key.isEmpty()) return true;
+        SharedPreferences p = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        JSONArray cur;
+        try {
+            cur = new JSONArray(p.getString(KEY_SHOWN, "[]"));
+        } catch (Exception e) {
+            cur = new JSONArray();
+        }
+        for (int i = 0; i < cur.length(); i++) if (key.equals(cur.optString(i))) return false;
+        JSONArray next = new JSONArray();
+        for (int i = Math.max(0, cur.length() - MAX_SHOWN + 1); i < cur.length(); i++) next.put(cur.optString(i));
+        next.put(key);
+        p.edit().putString(KEY_SHOWN, next.toString()).apply();
+        return true;
+    }
+
+    private static String checkCanPostReason(Context ctx, String channel) {
         if (!hasPostNotificationsPermission(ctx)) return "permission";
         if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()) return "disabled";
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager nm = ctx.getSystemService(NotificationManager.class);
-            if (!isChannelEnabled(nm, CH_MESSAGES)) return "channel_muted";
+            if (!isChannelEnabled(nm, channel)) return "channel_muted";
         }
         return null;
     }
@@ -377,7 +417,7 @@ public class OnePairNativePlugin extends Plugin {
             int count = 0;
             for (StatusBarNotification sbn : nm.getActiveNotifications()) {
                 int id = sbn.getId();
-                if (CH_MESSAGES.equals(sbn.getNotification().getChannelId())
+                if (isOurs(sbn)
                     && id != SUMMARY_ID
                     && id != KeepAliveService.CLOSED_ID) {
                     count++;
@@ -405,26 +445,34 @@ public class OnePairNativePlugin extends Plugin {
     }
 
     static String postAlert(Context ctx, String title, String body, String route, String pairId, String sender, String kind, long ts, int explicitId, boolean recordReal) {
+        return postAlert(ctx, title, body, route, pairId, sender, kind, ts, explicitId, recordReal, null, null);
+    }
+
+    /** `key` stops duplicates; notifications sharing a `slot` replace each other instead of stacking. */
+    static String postAlert(Context ctx, String title, String body, String route, String pairId, String sender, String kind, long ts, int explicitId, boolean recordReal, String key, String slot) {
         createChannels(ctx);
-        String blocked = checkCanPostReason(ctx);
+        // The test alert checks the channel that matters most.
+        String channel = "event".equals(kind) && key != null ? CH_ACTIVITY : CH_MESSAGES;
+        String blocked = checkCanPostReason(ctx, channel);
         if (blocked != null) return blocked;
+        if (!claimKey(ctx, key)) return null;
 
         wakePulse(ctx, "alert", 3000L);
         String safeTitle = (title == null || title.isEmpty()) ? "OnePair" : title;
         String safeBody = body == null ? "" : body;
         long msgTs = ts > 0 ? ts : System.currentTimeMillis();
 
-        Notification publicVersion = new NotificationCompat.Builder(ctx, CH_MESSAGES)
+        Notification publicVersion = new NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(R.drawable.ic_stat_heart)
             .setColor(0xFF6B3FA0)
             .setContentTitle("OnePair")
-            .setContentText("New message")
+            .setContentText(CH_ACTIVITY.equals(channel) ? "New activity" : "New message")
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build();
 
         try {
             int nid;
-            NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CH_MESSAGES)
+            NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, channel)
                 .setSmallIcon(R.drawable.ic_stat_heart)
                 .setColor(0xFF6B3FA0)
                 .setContentTitle(safeTitle)
@@ -433,8 +481,8 @@ public class OnePairNativePlugin extends Plugin {
                 .setShowWhen(true)
                 .setOnlyAlertOnce(false)
                 .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setPriority(CH_ACTIVITY.equals(channel) ? NotificationCompat.PRIORITY_DEFAULT : NotificationCompat.PRIORITY_HIGH)
+                .setCategory(CH_ACTIVITY.equals(channel) ? NotificationCompat.CATEGORY_SOCIAL : NotificationCompat.CATEGORY_MESSAGE)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(publicVersion)
                 .setGroup(GROUP_MESSAGES)
@@ -462,7 +510,7 @@ public class OnePairNativePlugin extends Plugin {
                 }
                 b.setStyle(style);
             } else {
-                nid = explicitId >= 2000 ? explicitId : 4000 + ((nextEventId.getAndIncrement() & 0x7fffffff) % 2000);
+                nid = slot != null && !slot.isEmpty() ? 6000 + (((pairId + "|" + slot).hashCode() & 0x7fffffff) % 2000) : explicitId >= 2000 ? explicitId : 4000 + ((nextEventId.getAndIncrement() & 0x7fffffff) % 2000);
                 b.setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody));
             }
             b.setContentIntent(activityIntentStatic(ctx, nid, null, route));
@@ -489,7 +537,7 @@ public class OnePairNativePlugin extends Plugin {
         Integer idObj = call.getInt("id", 0);
         int explicitId = idObj != null ? idObj : 0;
 
-        String err = postAlert(ctx, title, body, route, pairId, sender, kind, ts, explicitId, true);
+        String err = postAlert(ctx, title, body, route, pairId, sender, kind, ts, explicitId, true, call.getString("key", null), call.getString("slot", null));
         JSObject r = new JSObject();
         if (err == null) {
             r.put("shown", true);
@@ -588,7 +636,7 @@ public class OnePairNativePlugin extends Plugin {
             }
             if (nm != null) {
                 for (StatusBarNotification sbn : nm.getActiveNotifications()) {
-                    if (CH_MESSAGES.equals(sbn.getNotification().getChannelId())) {
+                    if (isOurs(sbn)) {
                         nm.cancel(sbn.getTag(), sbn.getId());
                     }
                 }
@@ -689,9 +737,49 @@ public class OnePairNativePlugin extends Plugin {
             .putBoolean(KEY_NTFY_ENABLED, ntfyEnabled)
             .putString(KEY_NTFY_SERVER, ntfyServer != null ? ntfyServer.trim() : "https://ntfy.sh")
             .putString(KEY_NTFY_TOPICS, sb.toString())
+            .putString(KEY_NTFY_KEYS, call.getObject("ntfyKeys", new JSObject()).toString())
+            .putBoolean(KEY_ACTIVITY_ALERTS, Boolean.TRUE.equals(call.getBoolean("activityAlerts", true)))
             .apply();
         KeepAliveService.reconfigure(getContext());
         call.resolve();
+    }
+
+    /**
+     * Publishes a wake-up ping. ntfy.sh refuses publishes made by web pages (anything with an Origin header, which the
+     * WebView always adds), so the app sends them as an ordinary HTTP client instead.
+     */
+    @PluginMethod
+    public void publishPing(PluginCall call) {
+        String url = call.getString("url", "");
+        String body = call.getString("body", "");
+        JSObject headers = call.getObject("headers", new JSObject());
+        new Thread(() -> {
+            java.net.HttpURLConnection conn = null;
+            try {
+                conn = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(15_000);
+                conn.setReadTimeout(15_000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
+                for (java.util.Iterator<String> it = headers.keys(); it.hasNext(); ) {
+                    String k = it.next();
+                    conn.setRequestProperty(k, headers.optString(k));
+                }
+                byte[] bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                conn.setFixedLengthStreamingMode(bytes.length);
+                try (java.io.OutputStream out = conn.getOutputStream()) {
+                    out.write(bytes);
+                }
+                JSObject res = new JSObject();
+                res.put("status", conn.getResponseCode());
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : "Ping failed");
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }, "onepair-ping").start();
     }
 
     @PluginMethod

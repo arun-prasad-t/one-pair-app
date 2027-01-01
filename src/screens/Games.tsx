@@ -199,7 +199,7 @@ export default function Games({game}: {game: 'game-ttt' | 'game-wyr' | 'game-tod
   const titles = {'game-ttt': 'Tic-tac-toe', 'game-wyr': 'Would you rather', 'game-tod': 'Truth or dare', 'game-tot': 'This or that'}
   return (
     <main className="screen full">
-      <TopBar title={titles[game]} sub={space.online ? `Playing live with ${space.peerProfile().name}` : 'Moves sync when you both are online'} />
+      <TopBar title={titles[game]} sub={space.online ? `Playing live with ${space.peerProfile().name}` : 'Moves sync by themselves'} />
       {game === 'game-ttt' && <TicTacToe space={space} />}
       {game === 'game-wyr' && <PickGame space={space} id="wyr" deck={WOULD_YOU_RATHER} title="Would you rather" />}
       {game === 'game-tot' && <PickGame space={space} id="tot" deck={THIS_OR_THAT} title="This or that" />}

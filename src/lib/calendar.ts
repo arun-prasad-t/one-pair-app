@@ -25,7 +25,7 @@ export type DaySummary = {
   notes: Note[]
   listsDone: ListItem[]
   listsAdded: ListItem[]
-  caffeine?: {mine: number; theirs: number; myLogs?: number[]}
+  caffeine?: {mine: number; theirs: number; myLogs?: number[]; theirLogs?: number[]}
 }
 
 export type MonthEvent = {
@@ -146,6 +146,7 @@ export const indexCalendar = (space: Space): Map<string, DaySummary> => {
       s.caffeine.myLogs = entry.logs
     } else {
       s.caffeine.theirs = entry.count
+      s.caffeine.theirLogs = entry.logs
     }
   }
 
@@ -281,7 +282,7 @@ export const monthStats = (index: Map<string, DaySummary>, year: number, month: 
       s.days.reduce((sum, d) => sum + dayMediaIds(d).length, 0)
     if (s.daily) questions++
     messages += s.messages?.count ?? 0
-    coffees += s.caffeine?.mine ?? 0
+    coffees += (s.caffeine?.mine ?? 0) + (s.caffeine?.theirs ?? 0)
   }
   return {activeDays, memories, photos, questions, messages, coffees}
 }
